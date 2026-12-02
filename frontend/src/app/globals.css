@@ -1370,23 +1370,59 @@ body {
   margin-bottom: 1.5rem;
 }
 
+/*
+ * A picture in a post is shown at the size it was made for, never wider than
+ * the column, and centred when it is narrower. WordPress writes that size
+ * into the width and height attributes: a menu screenshot exported at 2x for
+ * sharp screens is 464px of pixels with width="232". `width: 100%` used to
+ * blow every picture up to the column, so that menu was drawn 652px wide,
+ * larger than the screen it came from and blurred past its own pixels.
+ *
+ * Now the width attribute holds unless the column is narrower, the height
+ * follows the picture's own ratio, and the attributes still reserve its space
+ * before it loads. A picture with no attributes is shown at its natural size,
+ * again no wider than the column.
+ */
 .prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 2rem auto;
   border-radius: 0.5rem;
-  margin-top: 2rem;
-  margin-bottom: 2rem;
-  width: 100%;
+}
+
+/*
+ * WordPress's smileys are text in picture form. Their 1em size was an inline
+ * style, which sanitizing removes, so it is restored here; without it each
+ * one was drawn as a picture of its own.
+ */
+.prose img.emoji,
+.prose img.wp-smiley {
+  display: inline;
+  width: auto;
+  height: 1em;
+  margin: 0 0.07em;
+  vertical-align: -0.1em;
+  border-radius: 0;
+}
+
+/* A caption sits under its picture, which is centred. */
+.prose figure:has(img) > figcaption {
+  text-align: center;
 }
 
 /*
  * The button that opens a post's picture larger (lib/blog-content/images).
  * It takes the picture's place and spacing, so it reads as the picture, not
- * as a button; the pointer and a focus ring say it can be pressed.
+ * as a button; the pointer and a focus ring say it can be pressed. It is as
+ * wide as the picture, so the ring outlines the picture and the empty column
+ * beside a small one is not a button.
  */
 .prose .image-zoom {
   display: block;
-  width: 100%;
-  margin-top: 2rem;
-  margin-bottom: 2rem;
+  width: fit-content;
+  max-width: 100%;
+  margin: 2rem auto;
   padding: 0;
   border: 0;
   border-radius: 0.5rem;
