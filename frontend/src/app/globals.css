@@ -1370,23 +1370,63 @@ body {
   margin-bottom: 1.5rem;
 }
 
+/*
+ * A picture in a post is shown at the size it was made for, never wider than
+ * the column, and centred when it is narrower. WordPress writes that size
+ * into the width and height attributes: a menu screenshot exported at 2x for
+ * sharp screens is 464px of pixels with width="232". `width: 100%` used to
+ * blow every picture up to the column, so that menu was drawn 652px wide,
+ * larger than the screen it came from and blurred past its own pixels.
+ *
+ * Now the width attribute holds unless the column is narrower, the height
+ * follows the picture's own ratio, and the attributes still reserve its space
+ * before it loads. A picture with no attributes is shown at its natural size,
+ * again no wider than the column.
+ *
+ * Every picture is centred, on purpose. WordPress's alignleft and alignright
+ * are not followed: no post uses them, and a float would squeeze the text
+ * beside it to a sliver on a phone.
+ */
 .prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 2rem auto;
   border-radius: 0.5rem;
-  margin-top: 2rem;
-  margin-bottom: 2rem;
-  width: 100%;
+}
+
+/*
+ * WordPress's smileys are text in picture form. Their 1em size was an inline
+ * style, which sanitizing removes, so it is restored here; without it each
+ * one was drawn as a picture of its own.
+ */
+.prose img.emoji,
+.prose img.wp-smiley {
+  display: inline;
+  width: auto;
+  height: 1em;
+  margin: 0 0.07em;
+  vertical-align: -0.1em;
+  border-radius: 0;
+}
+
+/* A caption sits under its picture, which is centred. */
+.prose figure:has(img) > figcaption {
+  text-align: center;
 }
 
 /*
  * The button that opens a post's picture larger (lib/blog-content/images).
  * It takes the picture's place and spacing, so it reads as the picture, not
- * as a button; the pointer and a focus ring say it can be pressed.
+ * as a button; the pointer and a focus ring say it can be pressed. It is as
+ * wide as the picture, so the ring outlines the picture and the empty column
+ * beside a small one is not a button.
  */
 .prose .image-zoom {
   display: block;
-  width: 100%;
-  margin-top: 2rem;
-  margin-bottom: 2rem;
+  width: fit-content;
+  max-width: 100%;
+  margin: 2rem auto;
   padding: 0;
   border: 0;
   border-radius: 0.5rem;
@@ -1394,7 +1434,21 @@ body {
   cursor: zoom-in;
 }
 
-.prose .image-zoom > img {
+/*
+ * A picture with no width attribute cannot size its button: until it loads
+ * it has no size at all, so the button would be a 0x0 focus target, and an
+ * SVG with only a viewBox has no width to give even then. Such a button keeps
+ * the column's width, and the picture is centred in it.
+ */
+.prose .image-zoom:not(:has(img[width])) {
+  width: 100%;
+}
+
+/*
+ * The button has the spacing, so what it holds has none. A <picture> is
+ * wrapped whole, and Typography gives it margins of its own.
+ */
+.prose .image-zoom :is(img, picture) {
   margin-top: 0;
   margin-bottom: 0;
 }
@@ -1414,15 +1468,15 @@ body {
  * sat in the dark theme as a glaring white slab. Dimmed a little there, with
  * the contrast lifted so the lines stay crisp - the treatment web.dev
  * suggests for images in dark mode - and back at full strength while the
- * reader points at one or focuses it.
+ * reader points at one or focuses it. Smileys are text, and are left as text.
  */
-[data-theme='dark'] .prose img {
+[data-theme='dark'] .prose img:not(.emoji, .wp-smiley) {
   filter: brightness(0.8) contrast(1.2);
   transition: filter 200ms ease;
 }
 
 [data-theme='dark'] .prose img:hover,
-[data-theme='dark'] .prose :focus-visible > img {
+[data-theme='dark'] .prose :focus-visible img {
   filter: none;
 }
 
