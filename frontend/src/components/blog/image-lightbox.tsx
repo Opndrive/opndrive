@@ -16,8 +16,8 @@ export interface LightboxImage {
 /**
  * How wide to draw a picture of `natural` pixels: at least its own width, and
  * up to twice that (no more than 1200px) for a small one. "View larger" has
- * to mean larger: a 488px diagram is already shown wider than that in the
- * post's column, and the lightbox showing it at 488 would be a step down.
+ * to mean larger: a 488px diagram is already shown 488px wide in the post's
+ * column, and the lightbox showing it at 488 would show nothing more.
  */
 export function lightboxWidth(natural: number): number {
   return Math.max(natural, Math.min(natural * 2, 1200));
