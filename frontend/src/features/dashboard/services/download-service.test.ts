@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { BYOS3ApiProvider } from '@opndrive/s3-api';
+import { unzipSync } from 'fflate';
 import { createDownloadService, type DownloadProgress } from './download-service';
+import type { SaveTarget } from './folder-download/save-targets';
 import type { FileItem } from '../types/file';
+import type { Folder } from '../types/folder';
 
 const SIGNED_URL = 'https://test-bucket.s3.amazonaws.com/folder/abc123hash?X-Amz-Signature=sig';
 
@@ -82,6 +85,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -398,5 +402,212 @@ describe('the saved blob', () => {
     expect(saved.type).toBe('application/octet-stream');
     expect(saved.size).toBe(html.byteLength);
     expect(clicks[0].download).not.toBe('');
+  });
+});
+
+describe('downloadFolder', () => {
+  const folder = {
+    id: 'photos/Trip/',
+    name: 'Trip',
+    Prefix: 'photos/Trip/',
+    kind: 'folder',
+  } as Folder;
+
+  function folderApi(files: Record<string, string>, beforeListing?: Promise<void>) {
+    const encoder = new TextEncoder();
+    const contents = Object.fromEntries(
+      Object.entries(files).map(([key, text]) => [key, Uint8Array.from(encoder.encode(text))])
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const key = decodeURIComponent(new URL(url).pathname.slice(1));
+        const body = contents[key];
+        if (!body) return { ok: false, status: 404, headers: new Headers() } as Response;
+        return streamingResponse([body]);
+      })
+    );
+    const api = {
+      getSignedUrl: vi.fn(
+        async ({ key }: { key: string }) => `https://bucket.test/${encodeURIComponent(key)}`
+      ),
+      listObjectPagesFromPrefix: vi.fn(async function* () {
+        await beforeListing;
+        yield Object.entries(contents).map(([key, body]) => ({ key, size: body.byteLength }));
+      }),
+    };
+    return { api, provider: api as unknown as BYOS3ApiProvider };
+  }
+
+  function collectingTarget() {
+    const result = { bytes: null as Uint8Array | null, discarded: false };
+    const target: SaveTarget = {
+      kind: 'memory',
+      maxBytes: Number.POSITIVE_INFINITY,
+      async write(open) {
+        const reader = open().getReader();
+        const parts: number[] = [];
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          parts.push(...value);
+        }
+        result.bytes = Uint8Array.from(parts);
+      },
+      async discard() {
+        result.discarded = true;
+      },
+      tooLargeMessage: () => '',
+    };
+    return { target, result };
+  }
+
+  it('saves the folder, reporting it as one ZIP from finding its files to done', async () => {
+    const { api, provider } = folderApi({
+      'photos/Trip/a.txt': 'hello',
+      'photos/Trip/b/c.txt': 'hi',
+    });
+    const { target, result } = collectingTarget();
+    const updates: DownloadProgress[] = [];
+
+    const outcome = await createDownloadService(provider).downloadFolder(folder, target, {
+      onProgress: (p) => updates.push(p),
+    });
+
+    expect(outcome).toBe('saved');
+    expect(updates.every((u) => u.fileId === 'zip:photos/Trip/' && u.fileName === 'Trip.zip')).toBe(
+      true
+    );
+    expect(updates.every((u) => u.kind === 'folder')).toBe(true);
+    expect(updates[0]).toMatchObject({ status: 'pending', statusNote: 'Finding files...' });
+    expect(updates.some((u) => u.status === 'downloading')).toBe(true);
+    const last = updates.at(-1)!;
+    expect(last).toMatchObject({ status: 'completed', progress: 100 });
+    expect(last.statusNote).toMatch(/^2 files, /);
+
+    expect(Object.keys(unzipSync(result.bytes!))).toEqual(['Trip/a.txt', 'Trip/b/c.txt']);
+    // The stored bytes exactly: a gzipped object must not be unpacked on the way.
+    expect(api.getSignedUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ isPreview: false, responseContentEncoding: 'identity' })
+    );
+    expect(api.listObjectPagesFromPrefix).toHaveBeenCalledWith('photos/Trip/', {
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it('names the file it could not read', async () => {
+    const { provider } = folderApi({ 'photos/Trip/a.txt': 'hello' });
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 404,
+      headers: new Headers(),
+    } as Response);
+    const updates: DownloadProgress[] = [];
+
+    const outcome = await createDownloadService(provider).downloadFolder(
+      folder,
+      collectingTarget().target,
+      { onProgress: (p) => updates.push(p) }
+    );
+
+    expect(outcome).toBe('failed');
+    expect(updates.at(-1)).toMatchObject({
+      status: 'error',
+      error: 'Stopped at "a.txt". It is no longer in the bucket.',
+    });
+  });
+
+  it('is cancelled like any download, and gives up where it was saving', async () => {
+    let release!: () => void;
+    const { provider } = folderApi(
+      { 'photos/Trip/a.txt': 'hello' },
+      new Promise<void>((resolve) => (release = resolve))
+    );
+    const { target, result } = collectingTarget();
+    const updates: DownloadProgress[] = [];
+    const service = createDownloadService(provider);
+
+    const running = service.downloadFolder(folder, target, { onProgress: (p) => updates.push(p) });
+    expect(service.isDownloadActive('zip:photos/Trip/')).toBe(true);
+    service.cancelDownload('zip:photos/Trip/');
+    release();
+
+    await expect(running).resolves.toBe('cancelled');
+    expect(updates.at(-1)?.status).toBe('cancelled');
+    expect(result.discarded).toBe(true);
+    expect(service.isDownloadActive('zip:photos/Trip/')).toBe(false);
+  });
+
+  it('says there was nothing to save for a folder without files', async () => {
+    const { provider } = folderApi({});
+    const { target, result } = collectingTarget();
+
+    const outcome = await createDownloadService(provider).downloadFolder(folder, target);
+
+    expect(outcome).toBe('empty');
+    expect(result.discarded).toBe(true);
+  });
+
+  it('does not start a second download of a folder already downloading', async () => {
+    let release!: () => void;
+    const { provider } = folderApi(
+      { 'photos/Trip/a.txt': 'hello' },
+      new Promise<void>((resolve) => (release = resolve))
+    );
+    const service = createDownloadService(provider);
+    const second = collectingTarget();
+
+    const first = service.downloadFolder(folder, collectingTarget().target);
+    const outcome = await service.downloadFolder(folder, second.target);
+    release();
+    await first;
+
+    expect(outcome).toBe('busy');
+    expect(second.result.discarded).toBe(true);
+  });
+
+  it('holds a Web Lock while it runs, so the tab is not frozen', async () => {
+    const { provider } = folderApi({ 'photos/Trip/a.txt': 'hello' });
+    const request = vi.fn(
+      (_name: string, _options: LockOptions, task: (lock: Lock | null) => Promise<unknown>) =>
+        task(null)
+    );
+    vi.stubGlobal('navigator', { ...navigator, locks: { request } });
+
+    await createDownloadService(provider).downloadFolder(folder, collectingTarget().target);
+
+    expect(request).toHaveBeenCalledWith(
+      expect.stringMatching(/^opndrive-download:zip:photos\/Trip\/:/),
+      { ifAvailable: true },
+      expect.any(Function)
+    );
+  });
+
+  it('never waits for another tab saving the same folder', async () => {
+    // Locks are shared by every tab of the site. One that waited for a lock
+    // of the same name would sit on "Finding files" until the other finished.
+    const { provider } = folderApi({ 'photos/Trip/a.txt': 'hello' });
+    const held = new Set<string>();
+    const request = vi.fn(
+      async (name: string, options: LockOptions, task: (lock: Lock | null) => Promise<unknown>) => {
+        const available = !held.has(name);
+        if (!available && !options.ifAvailable) return new Promise(() => {});
+        held.add(name);
+        return task(available ? ({ name, mode: 'exclusive' } as Lock) : null);
+      }
+    );
+    vi.stubGlobal('navigator', { ...navigator, locks: { request } });
+
+    await createDownloadService(provider).downloadFolder(folder, collectingTarget().target);
+    const names = request.mock.calls.map(([name]) => name);
+    // As if the first were still held by another tab.
+    held.add(names[0]!);
+    const outcome = await createDownloadService(provider).downloadFolder(
+      folder,
+      collectingTarget().target
+    );
+
+    expect(outcome).toBe('saved');
+    expect(new Set(request.mock.calls.map(([name]) => name)).size).toBe(2);
   });
 });

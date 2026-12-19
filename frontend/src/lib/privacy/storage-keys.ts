@@ -139,6 +139,14 @@ export const STORAGE_KEYS: readonly StorageKeyEntry[] = [
     lifetime: 'Until you clear it',
   },
   {
+    key: 'opndrive-folder-download-notice-dismissed',
+    mechanisms: ['localStorage'],
+    category: 'necessary',
+    purpose:
+      'Remembers that you asked not to see the explanation shown before a folder is downloaded',
+    lifetime: 'Until you turn the explanation back on in Settings, or clear it',
+  },
+  {
     key: 'sidebar_discord_cta_dismissed',
     mechanisms: ['sessionStorage'],
     category: 'necessary',

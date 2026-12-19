@@ -46,6 +46,12 @@ export interface OperationRowProps {
   queuePosition?: number;
   totalFiles?: number;
   completedFiles?: number;
+  /**
+   * What a long operation is doing right now, in a few words: a folder
+   * download finding its files, how far it has got, or that it is retrying.
+   * Shown under the status, or in place of "Starting...".
+   */
+  statusNote?: string;
   isHovered: boolean;
   supportsPauseResume: boolean;
   onHoverChange: (id: string | null) => void;
@@ -82,6 +88,7 @@ const OperationRowInner: React.FC<OperationRowProps> = ({
   queuePosition,
   totalFiles,
   completedFiles,
+  statusNote,
   isHovered,
   supportsPauseResume,
   onHoverChange,
@@ -198,7 +205,16 @@ const OperationRowInner: React.FC<OperationRowProps> = ({
         )}
         {status === 'pending' && (
           <p className="text-xs" style={{ color: 'var(--muted-foreground)' }}>
-            Starting...
+            {statusNote || 'Starting...'}
+          </p>
+        )}
+        {statusNote && (status === 'downloading' || status === 'completed') && (
+          <p
+            className="text-xs truncate"
+            title={statusNote}
+            style={{ color: 'var(--muted-foreground)' }}
+          >
+            {statusNote}
           </p>
         )}
         {status === 'queued' && (
@@ -362,6 +378,10 @@ const OperationRowInner: React.FC<OperationRowProps> = ({
                     background: 'var(--card)',
                     border: '1px solid var(--border)',
                   }}
+                  // An icon alone: without a name, a screen reader announced
+                  // just "button" over a download that can run for hours.
+                  title="Cancel"
+                  aria-label={`Cancel ${name}`}
                 >
                   <HiOutlineXMark
                     className="w-3 h-3"

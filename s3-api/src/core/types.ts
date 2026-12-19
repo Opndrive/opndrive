@@ -79,11 +79,36 @@ export interface SignedUrlParams {
    * the name survives the cross-origin hop that makes `<a download>` a no-op.
    */
   downloadFilename?: string;
+  /**
+   * `Content-Encoding` for the presigned response, overriding what the object
+   * was stored with. Only honoured when `isPreview` is false.
+   *
+   * An object stored gzipped with `Content-Encoding: gzip` (a website's
+   * assets, say) is unpacked by the browser as it arrives, so a reader gets
+   * different bytes, and a different length, from the ones stored. Asking for
+   * `identity` hands over the stored bytes exactly.
+   */
+  responseContentEncoding?: string;
 }
 
 export interface DownloadFileParams {
   key: string;
   onProgress?: (progress: number, loaded: number, total: number) => void;
+}
+
+/** One object under a prefix, as `listObjectPagesFromPrefix` reports it. */
+export interface PrefixObject {
+  key: string;
+  /** Bytes. 0 when the listing did not say, which S3 always does. */
+  size: number;
+  /** Quotes and all, as S3 sends it. Absent when the listing did not say. */
+  etag?: string;
+  lastModified?: Date;
+}
+
+export interface ListObjectPagesOptions {
+  /** Stops the request in flight, and with it the listing. */
+  signal?: AbortSignal;
 }
 
 export interface MoveFileParams {

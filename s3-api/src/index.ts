@@ -26,6 +26,8 @@ import {
   userTypes,
   ListBucketParams,
   ListBucketResult,
+  ListObjectPagesOptions,
+  PrefixObject,
 } from './core/types.js';
 import { forEachWithConcurrency } from './utils/concurrency.js';
 import { copyObject } from './utils/copyObject.js';
@@ -244,6 +246,7 @@ export class BYOS3ApiProvider extends BaseS3ApiProvider {
         ResponseContentDisposition: params.downloadFilename
           ? buildAttachmentDisposition(params.downloadFilename)
           : undefined,
+        ResponseContentEncoding: params.responseContentEncoding,
       });
     }
     return getSignedUrl(this.s3, cmd, { expiresIn: params.expiryInSeconds });
@@ -377,6 +380,51 @@ export class BYOS3ApiProvider extends BaseS3ApiProvider {
       );
 
       yield (list.Contents || []).map((o) => o.Key!).filter(Boolean);
+      continuationToken = list.NextContinuationToken;
+    } while (continuationToken);
+  }
+
+  /**
+   * Every object under a prefix with its size, ETag and modification time, one
+   * listing page at a time.
+   *
+   * `listPagesFromPrefix` gives keys alone, which is all a delete needs. Saving
+   * a folder needs to know how big each file is before reading any of them, to
+   * work out the size of what it is about to save.
+   *
+   * Stopping the iteration early stops the listing, and `signal` stops the
+   * request in flight.
+   *
+   * @throws whatever a listing request threw, at the page it failed on.
+   */
+  async *listObjectPagesFromPrefix(
+    prefix: string,
+    options: ListObjectPagesOptions = {}
+  ): AsyncGenerator<PrefixObject[], void, undefined> {
+    let continuationToken: string | undefined;
+
+    do {
+      const list = await this.s3.send(
+        new ListObjectsV2Command({
+          Bucket: this.credentials.bucketName,
+          Prefix: prefix,
+          ContinuationToken: continuationToken,
+        }),
+        { abortSignal: options.signal }
+      );
+
+      const page: PrefixObject[] = [];
+      for (const object of list.Contents ?? []) {
+        if (!object.Key) continue;
+        page.push({
+          key: object.Key,
+          size: object.Size ?? 0,
+          etag: object.ETag,
+          lastModified: object.LastModified,
+        });
+      }
+
+      yield page;
       continuationToken = list.NextContinuationToken;
     } while (continuationToken);
   }

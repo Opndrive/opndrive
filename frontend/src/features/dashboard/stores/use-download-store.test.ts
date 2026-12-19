@@ -13,11 +13,18 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { BYOS3ApiProvider } from '@opndrive/s3-api';
 import { useDownloadStore } from './use-download-store';
-import { createDownloadService, type DownloadProgress } from '../services/download-service';
+import {
+  createDownloadService,
+  type DownloadProgress,
+  type FolderDownloadOutcome,
+} from '../services/download-service';
+import type { SaveTarget } from '../services/folder-download/save-targets';
 import type { FileItem } from '../types/file';
+import type { Folder } from '../types/folder';
 
 vi.mock('../services/download-service', () => ({
   createDownloadService: vi.fn(),
+  folderDownloadId: (folder: { Prefix?: string }) => `zip:${folder.Prefix}`,
 }));
 
 const createDownloadServiceMock = vi.mocked(createDownloadService);
@@ -34,10 +41,15 @@ interface DownloadHandlers {
  * real signature so mockImplementation stays type-checked rather than needing
  * casts at every call site.
  */
-function fakeService() {
+function fakeService(active: string[] = []) {
   return {
     downloadFile: vi.fn(async (_file: FileItem, _handlers: DownloadHandlers) => {}),
+    downloadFolder: vi.fn(
+      async (_folder: Folder, _target: SaveTarget, _options: { onProgress: unknown }) =>
+        'saved' as FolderDownloadOutcome
+    ),
     cancelDownload: vi.fn((_fileId: string) => {}),
+    getActiveDownloads: vi.fn(() => active),
   };
 }
 
@@ -304,5 +316,69 @@ describe('derived state', () => {
 
   it('reports an unknown file as not downloading', () => {
     expect(store().isDownloading('never-seen')).toBe(false);
+  });
+});
+
+describe('downloads still running on a replaced service', () => {
+  it('can still be cancelled after the session changes', async () => {
+    const first = fakeService(['zip:photos/']);
+    const second = fakeService();
+    createDownloadServiceMock
+      .mockImplementationOnce(() => first as never)
+      .mockImplementationOnce(() => second as never);
+
+    store().getService(apiA);
+    // A download started under another session replaces the service.
+    store().getService(apiB);
+    store().cancelDownload('zip:photos/');
+
+    expect(first.cancelDownload).toHaveBeenCalledWith('zip:photos/');
+    expect(second.cancelDownload).toHaveBeenCalledWith('zip:photos/');
+  });
+
+  it('lets go of a replaced service once nothing of it is running', () => {
+    const idle = fakeService([]);
+    createDownloadServiceMock.mockImplementationOnce(() => idle as never);
+
+    store().getService(apiA);
+    store().getService(apiB);
+
+    expect(store().retiredServices).toEqual([]);
+  });
+});
+
+describe('startFolderDownload', () => {
+  const folder = { id: 'photos/', name: 'photos', Prefix: 'photos/' } as Folder;
+  const target = { kind: 'memory' } as SaveTarget;
+
+  it('hands the folder and where to save it to the service, with progress to the map', async () => {
+    const service = fakeService();
+    service.downloadFolder.mockImplementation(async (_folder, _target, options) => {
+      (options.onProgress as (p: DownloadProgress) => void)(
+        progress({ fileId: 'zip:photos/', fileName: 'photos.zip', kind: 'folder' })
+      );
+      return 'saved';
+    });
+    createDownloadServiceMock.mockImplementationOnce(() => service as never);
+
+    await expect(store().startFolderDownload(apiA, folder, target)).resolves.toBe('saved');
+
+    expect(service.downloadFolder).toHaveBeenCalledWith(folder, target, expect.any(Object));
+    expect(store().downloads.get('zip:photos/')?.fileName).toBe('photos.zip');
+  });
+
+  it('takes away the row of a folder that had nothing to save', async () => {
+    const service = fakeService();
+    service.downloadFolder.mockImplementation(async (_folder, _target, options) => {
+      (options.onProgress as (p: DownloadProgress) => void)(
+        progress({ fileId: 'zip:photos/', status: 'pending' })
+      );
+      return 'empty';
+    });
+    createDownloadServiceMock.mockImplementationOnce(() => service as never);
+
+    await expect(store().startFolderDownload(apiA, folder, target)).resolves.toBe('empty');
+
+    expect(store().downloads.has('zip:photos/')).toBe(false);
   });
 });
