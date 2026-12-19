@@ -1,5 +1,1111 @@
 # frontend
 
+## 3.2.0
+
+### Minor Changes
+
+- 2e84a20: Add an Auto upload mode that picks the method for each file
+
+  The upload setting had two choices, Multipart and Signed URL, and the right
+  one depended on file size, so a mixed drop always used the wrong method for
+  some of it. Auto, now the first option and the default for new installs, sends
+  files under 100 MB as one signed upload and files of 100 MB and up as
+  multipart, the size from which AWS recommends multipart. Large files can be
+  paused; small ones are cancel-only, as with Signed URL. Anyone who already
+  chose a mode keeps it.
+
+  The settings also carried a second, unused "upload method" with an Auto option
+  that nothing read. It is removed, and dropped from stored settings on the next
+  save.
+
+- 72e6ef8: Draft previews, instant updates on publish, and sanitized post HTML
+
+  - **Draft previews.** WordPress's Preview button can now open a draft on the
+    site itself, rendered exactly as it will be published, with a "Preview"
+    banner. The link is signed and expires within the hour; the page is only
+    shown to the browser that opened it, is never cached or indexed, and is not
+    counted by analytics. The WordPress side is a small must-use plugin in
+    `wordpress/`, which also adds a read-only "Opndrive previewer" role: it can
+    read drafts through WPGraphQL and cannot edit, publish, delete or upload.
+  - **Changes show at once.** A second must-use plugin tells the site when a
+    post is published, updated, unpublished or deleted. The sitemap is now
+    refreshed along with the post, the index and the feed, instead of up to an
+    hour later. The revalidate endpoint compares its secret in constant time,
+    checks the slug and tags it is given, and no longer accepts the secret in a
+    URL.
+  - **Post HTML is sanitized** before it reaches the page, the same origin that
+    holds storage keys. Scripts, event handlers, iframes, forms, styles and
+    `javascript:` links are removed; text, headings, links, tables, code,
+    figures and responsive pictures are kept. If rendering fails, the fallback
+    is sanitized too, never the raw HTML.
+  - **A draft can never appear on a public page.** A post looked up by its
+    address is shown only when WordPress says it is published, and the blog
+    needs no WordPress credential: `WORDPRESS_AUTH_TOKEN` is deprecated. It is
+    still sent while set, so a WordPress that refuses anonymous requests keeps
+    working; once it is unset, no public request signs in. Only the preview
+    signs in, as its own read-only user.
+
+- 35da177: Blog search titles and descriptions from Yoast, author pages and
+  topic hubs
+
+  - **Whole descriptions.** A post's meta description, `og:description` and
+    `twitter:description` are now its Yoast meta description in full. The blog
+    used to cut every description to 152 characters and add "...". A post with
+    no Yoast description falls back to its excerpt, cut at a word under 160
+    characters, with nothing added.
+  - **Yoast search titles.** `<title>`, `og:title` and `twitter:title` are the
+    post's Yoast SEO title. For a post with no custom title, Yoast builds one
+    from its template, ending with WordPress's own site name; that ending is
+    dropped.
+  - **The blog index describes the blog** as it is: guides to S3-compatible
+    storage, CORS, presigned URL and signature errors, IAM, and self-hosting.
+  - **Author pages.** Each post's byline links to the author's page at
+    `/blog/author/<slug>`, with their name, bio, links and posts, all from their
+    WordPress profile. Posts by the Opndrive account are by the organisation:
+    the post's structured data names the same Organization as author and
+    publisher, and the author page is a ProfilePage about that Organization. A
+    post by a person would name them as a Person.
+  - **Topic hubs.** A category with three or more published posts gets a page at
+    `/blog/category/<slug>`: its description and its posts, newest first. The
+    post's breadcrumb leads to it. A smaller category has no page and no link.
+  - **Sitemap.** Author pages and hubs are listed, and a post marked noindex in
+    Yoast is left out.
+
+- b44a11b: Keep more than one storage connection and switch between them
+
+  Connecting a second account meant clearing the session and typing the keys
+  again. The top bar now has a connection switcher beside the bucket switcher:
+  it lists every connection you have added, each with its provider's logo and
+  the name you gave it, and long names are cut short with the whole of them in
+  the tooltip. Picking one opens the dashboard on it, on the bucket you were
+  last using there.
+
+  Switching goes through the same checks a bucket switch does. The connection is
+  proved before anything of the current one is touched, so keys that have since
+  been revoked leave you where you were with the reason on screen, and uploads
+  or deletes still running are only cancelled if you say so. Adding a connection
+  while work is running asks the same question. The two switchers share one busy
+  state, so one cannot start while the other is still checking, and signing out
+  during a slow switch keeps you signed out.
+
+  "Add connection" takes you to the connect page. Saving there adds the
+  connection to the list and opens the dashboard on it. The connect form has a
+  new, optional "Connection name"; left blank, the connection is named after its
+  provider and bucket, and the form shows that name before you submit. Every add
+  is its own entry: the same keys on another bucket, or even exactly the same
+  connection again, are listed separately rather than merged.
+
+  Each connection has a delete button, with a confirmation, that removes it and
+  its keys from this browser. Your bucket and the files in it are not touched.
+  The connection you are using has no delete button. "Clear Session" signs the
+  browser out: it forgets every saved connection and its keys, and asks first
+  when more than one is saved, so nothing is left behind on a shared machine.
+
+  An interrupted folder delete is now remembered per account as well as per
+  bucket, so it is never offered in a bucket of the same name in another
+  account. Records written before this change are not offered at all.
+
+  The list is kept in a new `s3_connections` entry in local storage, with the
+  connection in use, which the privacy policy now lists; tabs open at the same
+  time see each other's changes rather than overwriting them. `s3_user_session`
+  is unchanged and remains the connection in use. A session you already had is
+  added to the list the first time the app loads.
+
+  On a phone the two switchers take the logo's place in the top bar, and on
+  every width the names truncate instead of pushing the search and the profile
+  menu off the screen. The profile menu can now be opened from the keyboard.
+
+- 2e84a20: Say when you are offline, and read the folder again after being away
+
+  Losing the connection used to look like nothing at all, and a laptop closed on
+  the dashboard and opened an hour later showed the hour-old listing. The
+  dashboard now shows a banner while the browser is offline, saying the view may
+  be out of date and that interrupted uploads carry on when the connection is
+  back. The folder on screen is read again, without clearing what is shown, when
+  the connection returns, when the tab comes back after two minutes or more, and
+  when the computer wakes from sleep.
+
+- 452f808: Analytics only on the public pages, off by default, and nothing in
+  self-hosted copies
+
+  - **The app sends no analytics.** Vercel Web Analytics and Speed Insights ran
+    on every page, the dashboard and the connect pages included. Both are gone,
+    from the app and from the docs site.
+  - **Self-hosted copies send nothing.** Analytics is only built in when the
+    build is given `NEXT_PUBLIC_POSTHOG_KEY` and `NEXT_PUBLIC_POSTHOG_HOST`.
+    Without them, which is every default build and the Docker image, the build
+    contains no analytics code, key or host, and makes no analytics request. The
+    old components still asked a self-hosted server for a script that was not
+    there on every page load; that request is gone too. CI now checks the built
+    output, and the Docker image, for any trace of analytics.
+  - **What the public pages send, when analytics is configured.** The home page,
+    the blog and the docs count page views and clicks on three kinds of link
+    (into the app, to the GitHub repository, to the install guide). There are no
+    cookies, nothing is stored in the browser, and the visit ID lives only in
+    the page's memory. Addresses are sent without query strings. Do Not Track
+    and Global Privacy Control turn it off completely, as does the existing
+    opt-out. There is no analytics library: the few fields sent are built by our
+    own code, and the privacy policy lists them from the same source.
+  - **A tighter security policy on public pages.** The home page, the blog and
+    the legal pages may now connect only to this site (and the analytics host,
+    when configured), instead of to any https address. Links from them into the
+    app load a new page, so the app keeps the policy it needs to reach your
+    storage.
+  - **The GitHub star count is fetched by the server**, once an hour, so
+    readers' browsers no longer contact GitHub, and the app pages never show or
+    fetch it.
+  - **Honest wording.** The privacy policy, the privacy settings, the opt-out
+    switch and the docs now say exactly this, and no longer claim there is no
+    Opndrive server at all.
+
+- Opndrive v3.2.0 Release
+- b40e36d: Grid view now scrolls large folders as smoothly as list view does:
+  only the rows of cards near the screen are drawn, with as many columns as the
+  window has room for. Arrow keys move between cards, scrolling the next one
+  into view. Shift-click selects a range even across cards that have scrolled
+  away, and Ctrl/Cmd+A or the toolbar's new "Select all" selects every loaded
+  item, every item once the folder has fully loaded.
+- eaa05a9: Large folders scroll smoothly in list view. The list draws only the
+  rows near the screen, reads the next page of S3 results as you scroll towards
+  it instead of behind two buttons, and keeps your place when you come back to a
+  folder. The count reads "N+ items" until the last page is in, a page that
+  fails to load becomes a retry row, and a folder found on a later page joins
+  the folders without moving what you are looking at.
+
+### Patch Changes
+
+- 4e3d88c: Stop counting a finished folder upload as one still running
+
+  Before switching bucket or signing out, the app counts the uploads still
+  running so it can say what would be cancelled. It counted each folder's own
+  card as well as its files, and a folder's card is never moved on from
+  "queued", since the panel works a folder's status out from its files. Every
+  folder uploaded in a session left one "upload" in that count for good, so the
+  warning came up, and named work that was not there, until the panel was
+  cleared.
+
+  The count now takes files only, by the same rule the "leave site?" prompt
+  uses.
+
+- e243f80: Show blog covers whole, add copy buttons to code blocks, and stop
+  wide tables stretching posts on phones
+
+  Blog covers are drawn as 1200x630 cards with the title running close to both
+  edges, but the featured post sat in a box of a different shape, so
+  `object-cover` cropped the first letters off every line of its title. The
+  cards and the post header did the same to a lesser degree. Each box now takes
+  the shape of the picture it holds, so nothing is cropped and nothing is
+  stretched. The hover zoom is down from 5% to 2%, which stays inside the
+  covers' margin.
+
+  Every code block in a post now has a header with its language and a copy
+  button in the top right corner. The button copies the code as text, without
+  the trailing newline that would run a pasted command straight away, and shows
+  "Copied" for two seconds. Where the clipboard is unavailable it selects the
+  code instead, so the keyboard shortcut still works.
+
+  Posts wrap their tables in a `table-wrap` region meant to scroll sideways, but
+  nothing gave it a scroll. A table with long inline code ran past the column,
+  and on a phone the whole page widened to fit it: 522px on a 390px screen, with
+  every line of the post zoomed out to match. The region scrolls now, and the
+  page keeps the width of the screen.
+
+- 0cbd3d5: Show blog pictures at their own size, not stretched to the column
+
+  - **A picture keeps the size it was made for.** Every picture in a post was
+    drawn as wide as the column, whatever its size: a 232px menu screenshot
+    filled 652px, larger than the screen it came from and blurred past its own
+    pixels. Each picture now takes the width in its width attribute (or, without
+    one, its own pixel width), shrinks only to fit a narrower column, keeps its
+    proportions, and still reserves its space before it loads.
+  - **Small pictures are centred,** and so is a figure's caption under one. The
+    button that opens a picture larger is now as wide as the picture, so its
+    focus ring outlines the picture rather than the whole column.
+  - **WordPress smileys stay in the sentence** at the size of the text, rather
+    than each becoming a picture on its own line, and are not dimmed in the dark
+    theme.
+
+- 8c14b97: Open a blog post's pictures larger, share a post, and see when it was
+  updated
+
+  - **Pictures open larger.** Pressing a picture in a post, or pressing Enter on
+    it, opens it over the page. A tall diagram keeps its size and scrolls rather
+    than shrinking until its text is unreadable, and a small one is drawn up to
+    twice its size. Escape or a press outside closes it, and focus goes back to
+    the picture. The dialog's code loads the first time a reader opens a
+    picture, not with every post. Pictures that are part of a sentence - an
+    icon, a badge, an emoji - stay as they are.
+  - **Pictures load as they come near.** Every picture in a post's body is now
+    loaded lazily and decoded off the main thread.
+  - **Share this post.** The end of each post has Copy link, X, LinkedIn, Hacker
+    News and Reddit, plus the device's own share sheet where it has one. The
+    share targets are plain links, so nothing from those sites loads on the
+    page.
+  - **Updated dates.** A post changed on a later day than it was published says
+    "Updated" with that date beside the publish date.
+
+- 52d50cb: Fix the blog index: a working call to action, honest empty states,
+  real pages, and every post listed
+
+  - **Get Started does something.** The blog index passed its call to action an
+    empty server action, so the button did nothing. It is a link to /connect
+    now, on the post pages too, so it works before the page hydrates and opens
+    in a new tab on a middle click.
+  - **No "No blog posts available yet" under a featured post.** With one post,
+    the index featured it and then said there were none. The "All blog posts"
+    section now appears only when there are posts for it, and an empty blog says
+    so once.
+  - **Pages are real pages.** `?page=1`, `?page=abc` and the like redirect to
+    /blog. A page past the last answers 404 instead of an empty list. The
+    featured post appears on page 1 only. Each page names itself as canonical,
+    with its own title, where every page used to claim to be /blog.
+  - **Every post is listed.** The index asked WordPress for the newest 50 posts,
+    bodies and all, so the 51st post and every one after it had no index page.
+    It now asks for summaries without the body, a page of 100 at a time, so it
+    can list every post for a fraction of the transfer. The RSS feed uses the
+    same summaries.
+  - **/blogs redirects to /blog,** post paths and query strings included.
+
+- 7d5a616: Fix the blog post page: visible related posts, one FAQ, lighter
+  loading, calmer images in the dark theme
+
+  - **"Relevant blog posts" is readable on the light theme.** Its heading was
+    white, on a white page. "See all posts" used white text on the dark theme's
+    light blue, which barely showed; it takes the theme's button text colour
+    now.
+  - **One FAQ per page.** A post that ends with its own FAQ no longer has the
+    product FAQ stacked under it. Posts without one keep it.
+  - **Related posts no longer fetch the post again.** Finding them fetched the
+    current post twice more, with its whole body, before asking for the related
+    ones. They now come from the post the page already has, as summaries without
+    bodies, and load alongside the post's body rather than before it.
+  - **Pictures are dimmed a little in the dark theme,** with the contrast lifted
+    so diagrams stay crisp: a white diagram used to sit on the dark page as a
+    glaring slab. Pointing at one shows it at full strength.
+  - **Every table scrolls on its own.** Tables WordPress sends without the
+    scrolling wrapper get one, so a wide table cannot widen the page on a phone.
+
+- 3025f0b: Find your way around a long blog post: a table of contents, section
+  links, reading progress and back to top
+
+  - **On this page.** Beside the post on wide screens, a list of its sections
+    stays in view and marks the one being read, opening that section's
+    subsections under it. On narrow screens it is a closed "On this page" panel
+    above the post, which closes again once a section is picked. Posts with
+    fewer than three sections go without one.
+  - **Every section has a link.** Each heading's text links to its own section,
+    and pressing it copies the address, with a short "Link to this section
+    copied" note. A link icon shows while a heading is pointed at or focused.
+    Headings keep their names for screen readers, and headings without an id get
+    one from their text.
+  - **Reading progress.** A thin bar across the top of the window fills as the
+    post is read.
+  - **Back to top.** Once the reader is well into the post, a button takes them
+    back to the top and moves keyboard focus to the title.
+
+  The sidebar's call to action stays under the list, and its title is no longer
+  a heading that sat between the post's title and its first section.
+
+- 8a7780a: Give every blog post a cover and a share image, describe posts better
+  to search engines, and add /llms.txt
+
+  - **A cover for every post.** A post without a cover of its own gets one drawn
+    from its title with `next/og`, in the style of the covers made by hand - the
+    Opndrive mark, the category, the title in Inter Bold, the blog's address -
+    at `/blog/<slug>/cover.png`. It is the post's share image and its picture on
+    the blog. Posts with a cover keep theirs.
+  - **Structured data, tidied.** Each post is described once, as a BlogPosting,
+    where it was also described as an Article whose author linked to an /about
+    page that does not exist. The author is the organisation when the post is
+    published under the Opndrive account. Word counts and reading times count
+    the text's words, not words run together across tags. A post's own FAQ
+    section is described as an FAQPage, and the blog index lists the posts it
+    shows.
+  - **Follow the blog.** The index and the end of every post link to the RSS
+    feed and to the Discord community. Post pages also advertise the feed in
+    their head.
+  - **A way back.** Posts have a Home / Blog breadcrumb above the title,
+    matching the one in their structured data; a post without related posts had
+    no link to the blog at all.
+  - **/llms.txt.** A short Markdown map of the site for language-model tools:
+    what Opndrive is, the provider guides, the docs, and every blog post,
+    rebuilt hourly like the feed.
+
+- a4c2fb7: Stop blog posts scrolling sideways on small phones, and drop the RSS
+  button
+
+  - **No sideways scroll on small phones.** On screens narrower than 375px
+    (320px and 360px phones), a post was 375px wide and scrolled sideways. The
+    cause was text with no spaces in it: an endpoint URL in inline code, and
+    "SignatureDoesNotMatch" in headings and the title, which could not wrap and
+    ran past the column. Such strings now break where they have to, and section
+    headings are a size smaller on phones, so a long name like that fits on its
+    own line instead of being broken.
+  - **No RSS button.** The blog index and the end of each post showed an "RSS
+    feed" button beside "Join our Discord". The feed stays at `/blog/rss.xml`,
+    and every blog page still names it in its `<head>`, which is where feed
+    readers look for it; only the button is gone. The end of a post now reads
+    "Join the community".
+
+- a15dd63: Highlight the code in blog posts, and keep its lines whole
+
+  Code blocks in posts are now syntax highlighted, on the server, with Shiki:
+  the page arrives with the colours already in it and the browser loads no
+  highlighter. Each token carries the light and the dark colour, and the page's
+  theme picks one, so switching theme recolours the code instantly. Languages
+  Shiki has no grammar for, and plain text, keep their frame and copy button
+  without colours.
+
+  Long lines scroll sideways instead of wrapping into the next line, where the
+  indentation stopped meaning anything, and a keyboard can reach each block to
+  scroll it. Lines of code sit at a line height set for code rather than the
+  post's 1.8, which spread them almost two lines apart.
+
+  Underneath, a post's HTML is now parsed into a tree once and transformed
+  there, instead of being edited with regular expressions, and the result is
+  kept per version of the post's HTML in memory, so a post is highlighted once
+  rather than on every view, and any change WordPress sends is picked up.
+
+  None of this can cost a reader the post: without the highlighter the code is
+  framed and uncoloured, a block a grammar fails on stays as written, and if the
+  body cannot be rendered at all the page shows it as WordPress sent it.
+
+- b8f3d24: Remove the unused second Notification component, and make batch
+  delete refuse folders
+
+  The notification shown on screen keeps its "Close notification" tooltip, taken
+  from a second copy of the component that nothing rendered; that copy is gone.
+  Deleting several files at once now refuses a folder outright instead of
+  counting it in the progress card and then not deleting it. Nothing in the app
+  sends it one; folders keep their own delete, with progress and recovery.
+
+- 39f4db6: Give every provider a CORS policy that actually lets the app connect
+
+  The Amazon S3 and Cloudflare R2 policies on the connect pages had no
+  AllowedHeaders, so the browser's preflight for the very first listing was
+  refused and the app could not connect at all. The Backblaze policy had a
+  trailing comma that made it invalid JSON, and had no rule for POST, which
+  multipart uploads and multi-file deletes need.
+
+  Every policy is now in the exact format its provider takes, allows the methods
+  and headers the app sends, exposes ETag for multipart uploads, and is filled
+  in with the address the page is open at instead of a placeholder. The setup
+  guide is open by default and marked required, except on MinIO and Wasabi,
+  whose defaults already allow every origin. Backblaze rules go in through its
+  S3 API, where POST is allowed, with a note for buckets that still have rules
+  from the old b2 tool steps, and the MinIO steps describe how MinIO Community
+  Edition really handles CORS: one server-wide origin list, every origin by
+  default. Copy buttons now say aloud when something has been copied.
+
+- 96e58e2: Make and remove buckets from the bucket switcher
+
+  The switcher could only move you between buckets that already existed. Its
+  footer offered a box for typing a bucket name, which helped only if you
+  already had one. That is now "New bucket", and it makes one.
+
+  The name is checked against S3's actual rules as you type, so a name it would
+  refuse is refused here first, with the rule that was broken rather than an
+  `InvalidBucketName` error that names nothing. A dot is allowed but warned
+  about, since it breaks HTTPS for some tools.
+
+  You can pick the region, but only where the choice is real. On AWS the client
+  is built for the region you choose, because S3 refuses a bucket whose location
+  does not match the endpoint the request reached. Every other provider stores
+  an endpoint of its own, and that URL decides the location - so there the
+  region is named rather than offered.
+
+  Each bucket in the list can also be deleted, except the one you are working
+  in, which would leave the session pointing at nothing. Deleting asks first. S3
+  only removes empty buckets, so a bucket with anything still in it is reported
+  as such rather than emptied for you.
+
+  Creating and deleting update the list in place instead of listing your buckets
+  again, since listing them is a billed request and the answer is already known.
+
+- 4e3d88c: Show that a dropped folder is being read, and read it faster
+
+  Dropping a large folder showed nothing at all until its first upload started.
+  The folder was being read from disk one file at a time, then checked against
+  the bucket and planned, and for all of that the page looked as if the drop had
+  been missed.
+
+  The upload panel now opens straight away with "Reading dropped files…" and a
+  count of the files found so far, then "Getting ready to upload…" while the
+  drop is checked. The files of a folder are read several at a time instead of
+  one after another, in the same order as before. The browser also asks before
+  closing the tab while a drop is still being prepared.
+
+- 4e3d88c: Check a big drop for duplicates with one listing instead of a request
+  per file
+
+  Before uploading loose files, each one was checked for an existing file of the
+  same name with a request of its own, five at a time. Dropping 500 files meant
+  500 requests and a long wait before the first byte moved.
+
+  A drop of more than five files is now checked against a listing of the
+  destination, which covers up to a thousand files per request. The listing
+  reads only as many pages as the per-file checks would have taken rounds, so it
+  is never the slower of the two, and whatever it could not rule out in that
+  budget is still checked one by one. A name is only treated as free once it has
+  really been checked, so nothing is overwritten by guesswork.
+
+- 4e3d88c: Upload empty files, and send small files in one request
+
+  Every file went up as a multipart upload, and a multipart upload needs at
+  least one part. An empty file has none, so S3 refused to finish it ("You must
+  specify at least one part") and the upload failed. Dropping a project folder
+  failed on every empty `__init__.py` and `.gitkeep` in it.
+
+  `MultipartUploader` now sends any file that fits in a single part as one
+  `PutObject`. Empty files work, and small files take one request instead of
+  three. Pausing one aborts the request and starting it again sends it again,
+  which for a single part is what a multipart resume did anyway.
+
+  Separately, the "Upload files" picker skipped empty files that had no
+  extension, such as `LICENSE` or `Makefile`, mistaking them for folders. It
+  keeps them now.
+
+- 4e3d88c: Create the empty folders in a drop, and empty folders dropped on
+  their own
+
+  S3 has no folders, only file names, so a folder with nothing in it exists only
+  as a marker. Dropping an empty folder did nothing at all, and the empty
+  folders inside a dropped one, such as a project's `logs` or `cache`, never
+  arrived.
+
+  Both are now created, the same way "New folder" creates one. An empty folder
+  whose name is already taken gets renamed like any other, and it shows in the
+  upload panel and finishes like any other folder. This works for drag and drop
+  only: the folder picker never tells the page about empty folders.
+
+- c2b9aba: Stop the empty state artwork from eating a drag
+
+  The "no files or folders" illustration was an `<img>`, so the browser treated
+  it as draggable content of its own. Dropping files onto the middle of the
+  empty page, which is where the artwork sits, started an image drag instead of
+  an upload, and dragging the picture around the page was possible for no
+  reason.
+
+  It is a background image now, which the browser will not pick up, and the
+  whole empty state block ignores pointer events so the dropzone underneath
+  receives the drag wherever you aim it.
+
+- 4e3d88c: Stop a failed upload in its tracks, and clean up after it
+
+  When one part of a multipart upload failed, `start()` rejected straight away
+  but the other workers carried on: they sent every remaining part of an upload
+  that had already been reported as failed. And nothing ever aborted it, so the
+  parts it did send stayed in the bucket for good, billed and missing from every
+  listing.
+
+  `MultipartUploader` now stops the other workers on the first failure, aborts
+  what they have in flight, and rejects only once nothing is still running. It
+  keeps its session, so a caller can still `resume()`.
+
+  `UploadManager` never resumes a failed upload, so it now aborts the multipart
+  upload on the server before letting go of it. If that abort cannot get through
+  either, it says so in the console rather than failing twice.
+
+  A closed tab still gives the page no chance to clean up, so the setup guide on
+  each connect page now points to the lifecycle rule that does it.
+
+- a707210: Keep one listing per folder, and stop reading a folder once you leave
+  it
+
+  The drive kept a folder's rows twice over (a listing, plus a sorted copy for
+  the home page's suggestions) with its request status spread across several
+  maps. Each folder now has one listing: its rows in S3's order, where S3
+  stopped, whether the last page has arrived, the state of the first page and of
+  the next one, and where it was scrolled to. The home page's suggestions are
+  read from that same listing.
+
+  Coming back to a folder shows its rows at once and re-reads the first page
+  quietly. That re-read only replaces the rows it covers, so pages you had
+  scrolled to stay. A failed next page keeps every row above it and can be
+  retried. Leaving a folder cancels the request it still had open, and only one
+  request runs per folder at a time.
+
+  Listings are kept in memory only, for about the 20 most recently used folders
+  or 200,000 entries, and are cleared on bucket switch and disconnect.
+
+  `BYOS3ApiProvider.fetchDirectoryStructure` takes an optional `{ signal }`, an
+  AbortSignal passed to the request, so a caller can cancel it.
+
+- 4e3d88c: Keep a dropped folder's reads within their limit of 16
+
+  Reading a dropped folder runs at most 16 file-system reads at once. When a
+  read finished, it gave up its place and woke the next read waiting, which only
+  took the place a moment later. A read arriving in that moment found the place
+  free as well, and both ran, so 17 could run at once. The place is now handed
+  straight to the read waiting for it.
+
+- 4e3d88c: Keep a folder showing as uploading while its files still wait their
+  turn
+
+  A folder's card showed "failed" as soon as some of its files had failed and
+  none had finished, even with the rest still waiting to start. That happens
+  when the first files fail together, before any other has a turn. The card then
+  offered "Remove from list" instead of Cancel, and removing it took away the
+  cards of the files still to upload: they went on uploading with nothing
+  showing them.
+
+  A folder with files still waiting now shows as uploading once any file before
+  them has finished, whether it landed or failed, and as failed only when
+  nothing is left to run.
+
+- 05e2525: Stop a folder being renamed because of one in another bucket
+
+  Uploading a folder reserves its name, so dropping a second one of the same
+  name is told the name is taken without asking the bucket again. That
+  reservation was never let go. It only records the folder's path, not which
+  bucket the path was in, so after switching bucket it still answered for the
+  same path there: the first "photos" dropped into a bucket that had never held
+  one went up as "photos (1)", with a notice saying a folder of that name was
+  already here.
+
+  The reservations, and the notices about earlier drops, are now cleared
+  whenever the session changes - connecting, switching bucket or signing out -
+  along with the rest of what belonged to the bucket being left.
+
+- 05e2525: Stop a failed duplicate check from passing as "no duplicate"
+
+  Dropping a file checks whether one of that name is already there, so you can
+  be asked before anything is overwritten. That check could not fail. It read an
+  object's metadata through `fetchMetadata`, which answers `null` for a missing
+  object and for every other problem alike, so a bucket that refused the lookup,
+  a throttled request and a dropped connection all came back as "nothing there".
+  The upload then went ahead and replaced the file without a word.
+
+  `@opndrive/s3-api` gains `objectExists(key)`, which treats a 404 as the only
+  "no" and throws for everything else. `fetchMetadata` is unchanged, and still
+  the right call for showing a file's details.
+
+  The upload check uses it, so a file that could not be checked is uploaded with
+  a notice saying so instead of silently. When that happens to a whole drop,
+  which is the usual case, it is said once rather than once per file. "Keep
+  both" uses it too: it used to take a failed lookup as proof that the original
+  name was free, and overwrite the file it had been asked to keep.
+
+- 4e427be: Show upload time left from the real upload speed, or not at all, and
+  remove the advanced search sheet
+
+  The time left on uploads was made up. The speed it used was a random number
+  between 0.5 and 2 MB/s, and since upload cards carried no sizes it fell back
+  to a formula on the progress bar, so a folder at 10% said "6 min left" on any
+  connection and counted down with the bar however long that took. It is now
+  measured from the bytes the files have actually sent over the last 45 seconds,
+  across every file still to go, and shown as "About 25 min left". Until there
+  is enough to measure, and while uploads are paused or waiting for the network,
+  the panel shows no time at all instead of a guess. Deletes no longer show
+  "Calculating time..." that never resolved.
+
+  Files a large upload could not read are now one notice per reason, such as
+  "150 items could not be read and were not uploaded", instead of a line for
+  every file. "Show files" lists them grouped by folder, and "Copy list" copies
+  every path.
+
+  The advanced search sheet, its filter bar and the dropdown it used are gone.
+  None of them were shown anywhere, the Search button discarded every filter,
+  and nearly all of the fields (owner, shared drives, starred, encrypted,
+  approvals, shared to, words inside files) have no equivalent in S3.
+
+- 1b36d3e: Say what Opndrive is, drop claims it cannot back up, and explain
+  connection errors on every provider page
+
+  The home page heading now says what the product is - an open-source web UI for
+  S3, R2, MinIO and more - with the old slogan beneath it. The landing page no
+  longer promises versioning, backups, collaboration or "complete" security, and
+  the FAQ says plainly what is true: keys stay in your browser, using
+  opndrive.app means trusting the code it serves, and self-hosting gives full
+  control.
+
+  Every /connect/<provider> page has an "If it fails" section quoting all five
+  messages the app shows, with their fixes, the error codes the app files under
+  each (read from the classifier, so the two cannot drift) and a link to the
+  docs. The MinIO page says Opndrive is an object browser, not an admin console.
+  DigitalOcean Spaces has its own provider entry and page, with its CORS policy
+  as the XML file DigitalOcean documents for s3cmd.
+
+- 4e3d88c: Upload files larger than 48.8 GiB
+
+  Parts were always 5 MiB, and S3 allows at most 10,000 parts in one upload. A
+  file over about 48.8 GiB therefore uploaded for hours and then failed at part
+  10,001, leaving everything before it stored, billed and invisible.
+
+  `MultipartUploader` now picks the part size per file: the configured size, or
+  the smallest whole number of MiB that fits the file in 10,000 parts if that is
+  larger. A 60 GiB file goes up in 7 MiB parts. A resume works the size out the
+  same way, so its parts line up with the ones already uploaded.
+
+  A configured part size above S3's 5 GiB maximum is clamped to it, and a file
+  too large even for 10,000 parts of 5 GiB is refused before anything is sent.
+
+- 4e3d88c: Rename and move files over 5 GB
+
+  S3 copies at most 5 GB in one request, and renaming or moving a file is a copy
+  followed by a delete. Renaming a large video or disk image failed outright,
+  and so did renaming any folder that held one.
+
+  Files over 5 GB are now copied in parts, all on S3's side, so nothing passes
+  through the browser. The copy keeps the file's type and its other details,
+  every part is taken from the same version of the file, and a copy that fails
+  part way is cleaned up. Files up to 5 GB are copied exactly as before.
+
+- 4e3d88c: Load the spreadsheet parser only when a spreadsheet is opened
+
+  The preview window is part of every dashboard page, and its spreadsheet viewer
+  pulled in the spreadsheet parser, the largest library in the app, whether or
+  not anyone opened a spreadsheet. It is now loaded the first time one is
+  previewed. The dashboard's first load drops from 488 kB to 367 kB of
+  JavaScript, and Browse and Search by the same amount.
+
+- 4e3d88c: Never take a name for free from a listing cut short without a token
+
+  Dropping more than five loose files checks their names against one listing of
+  the destination. A listing page that said there was more to come, but gave no
+  continuation token, was read as the end of the listing, so every name past
+  that page looked free and its file was uploaded over the one already there. S3
+  always sends the token; other S3-compatible services may not.
+
+  That page now ends the listing early, and names it did not find are checked
+  one by one. A page that says it is the last is still taken as the last.
+
+- 6d0a722: Put every page's title, description and canonical in the head for
+  Googlebot, and stop the blog answering 500
+
+  Every page here renders per request, and Next.js was streaming each page's
+  metadata into the body for any visitor not on its short list of bots -
+  Googlebot included. Google only accepts a canonical in the head, so every
+  canonical on the site was being ignored. Metadata is now always in the head.
+
+  The blog: unknown posts return 404 instead of 500, /blog/rss.xml is a real
+  feed, the index and posts render on the server instead of "Loading...", and an
+  empty blog stays out of search and the sitemap until it has a post. A
+  WordPress that cannot be reached never reads as an empty blog: pages answer an
+  error a crawler retries instead of a 404, and the feed and sitemap keep their
+  last good version. Post titles and excerpts are plain text (no more `&#8217;`
+  on the page or in the feed), dates in metadata and structured data are exact
+  UTC instants, the feed and sitemap really are rebuilt hourly, and structured
+  data cannot be closed early by a title.
+
+  Also: the hero image loads first and only the copy for the visitor's theme
+  downloads, also when the page is reached by client-side navigation and without
+  a hydration warning in development, the sitemap drops its build-time dates,
+  the home page names the site for Google, the connect pages keep their share
+  image, and the logo and divider art are a fraction of their old size.
+
+- 96e58e2: Give dropdown menus a background again
+
+  `DropdownMenuContent` paints itself with `bg-popover`, and `--popover` was
+  never defined, so menus rendered as text floating over whatever was behind
+  them. The profile menu escaped only because it passed a background of its own.
+
+- 96e58e2: Work in more than one bucket on the same connection
+
+  The bucket was fixed when you connected and reaching another one meant
+  clearing the session and typing the keys again. The top bar now names the
+  bucket you are in and opens a list of the others: search, pick, done.
+
+  Switching proves the new bucket before it touches anything, so a bucket that
+  does not exist, sits in another region, or cannot be read by those keys leaves
+  you exactly where you were, with the reason on screen. When it does succeed,
+  the old bucket's listings, searches and operation history go with it rather
+  than lingering under the new bucket's name, and you land at the new bucket's
+  root - any prefix you had configured described the bucket you just left.
+
+  Uploads and deletes still running are never thrown away quietly. Switching
+  says how many there are and cancels them only if you say so.
+
+  The list is asked for when you open the switcher and not before, since listing
+  buckets is a billed request that browsing never needs. It also needs an
+  account-level permission that the connect guides do not ask for
+  (`s3:ListAllMyBuckets`), and some S3-compatible providers do not implement
+  bucket listing at all - so where the list is unavailable the switcher offers a
+  box to type a bucket name into, which needs nothing beyond the access you
+  already have.
+
+  `getBuckets` now asks for bucket regions as well as names. S3 reports a
+  bucket's region only when the request carries at least one parameter, so an
+  unfiltered listing came back without them and switching to a bucket in another
+  region built a client for the region you were already on. Providers that do
+  not report regions are unchanged: an unreported region stays unreported rather
+  than being guessed at.
+
+- 3ef1d98: Stop a large upload at its first part when the bucket hides the ETag
+  header, and save downloads so they can never open as a page
+
+  - **Uploads in parts.** S3 sends each part's ETag as a response header, and a
+    browser hides every header the bucket's CORS rules do not expose. The
+    uploader used to carry on without it, send every part of the file, and only
+    then have S3 refuse to put them together. It now stops after the first part
+    and says why: add `ETag` to `ExposeHeaders` in the bucket's CORS
+    configuration. The error is not retried, since it would fail the same way
+    until that changes.
+  - **Downloads.** A downloaded file was handed to the browser with its own
+    type, such as `text/html` or `image/svg+xml`, at an address on this site. It
+    was only ever saved, but it is now typed as plain bytes, so it could not be
+    shown as a page here even if it were opened.
+
+- 446e26f: Update Next.js to 15.5.29
+
+  15.5.23 is affected by several published advisories, including remote code
+  execution in the image optimizer and cache poisoning on self-hosted installs.
+  All of them are fixed in 15.5.28 and later. Both the app and the docs site
+  move to 15.5.29.
+
+- 8c33f96: Fix notifications crashing in production
+
+  The notification component used React's `useEffectEvent`, which the React
+  bundled with Next.js does not have. Tests passed against the regular react
+  package, and the production build only warned, so on the live site every
+  notification threw the moment it appeared. It now keeps the latest close
+  handler in a ref, and a lint rule rejects `useEffectEvent` and `Activity`
+  imported from react, so this cannot come back.
+
+- 446e26f: Fix PDF preview, and draw it with a patched pdf.js from the app
+  itself
+
+  PDF preview never worked in production. It put a static `/pdf-viewer.html` in
+  an iframe, and that page loaded pdf.js from a CDN. Our CSP only runs scripts
+  that carry the request's nonce, a static file cannot carry one, so the browser
+  blocked every script on the page and each PDF sat on "Loading PDF..." for
+  good.
+
+  The pdf.js it tried to load was 3.11.174, which has a known flaw that lets a
+  crafted PDF run script. With the CSP relaxed, for example in report-only mode,
+  that page would have drawn any PDF named in its query string on the same
+  origin that keeps your S3 secret.
+
+  The preview now uses pdfjs-dist 6.5 from the app's own bundle, fetched only
+  when a PDF is opened, with the same page and zoom controls as before. The
+  static page and an unused copy of the pdf.js worker are gone, and a test now
+  fails if any page in `public/` tries to run script.
+
+  Also removed: packages nothing imports, including `react-pdf` and
+  `@monaco-editor/react`, which carried advisories of their own.
+
+- 4e3d88c: Delete big folders faster, by deleting while they are still being
+  listed
+
+  Deleting a folder listed every file in it first, a thousand per request, and
+  only then started deleting, one batch of a thousand at a time. A folder of
+  100,000 files sat through 100 listing requests before anything went, then 100
+  deletes in single file.
+
+  Each batch of a thousand is now deleted as soon as it has been listed, with up
+  to four batches at once. The folder itself still goes last, only after
+  everything in it, so an interrupted delete never leaves files without a folder
+  above them. Cancelling, signing out and a failed batch all stop new batches
+  going out and wait for the ones already sent before reporting.
+
+  The S3 API gains `listPagesFromPrefix`, which hands over a prefix's keys a
+  page at a time as each arrives.
+
+- 4e3d88c: Let a folder's name be used again after the folder is deleted
+
+  A folder uploaded during a session keeps its name reserved, so dropping a
+  second folder of that name uploads it as "photos (1)" rather than mixing the
+  two. Deleting the folder never gave the name back, so the next "photos"
+  dropped after the delete was still renamed, next to nothing at all of that
+  name, until the page was reloaded.
+
+  Deleting a folder now frees the names held at and below it. A name whose
+  upload is still running is kept, so files still arriving are never mixed with
+  a new folder's.
+
+- 4e3d88c: Never rename a file over another because the check for one failed
+
+  Before renaming a file, the app checks whether something already has the new
+  name. If that check failed, because of a dropped connection, a refused request
+  or throttling, it was read as "the name is free", and the rename went ahead
+  and replaced whatever was there. A failed check now cancels the rename and
+  says so, as the check for folders already did.
+
+  When either check failed, nothing was shown at all: pressing Rename appeared
+  to do nothing. It now says it could not check the name and that the rename was
+  cancelled, and leaves the dialog open to try again.
+
+- 4e3d88c: Stop a search for something that is not there from reading the whole
+  bucket
+
+  Search reads at most 100,000 files per go before offering to continue. That
+  limit was counted in matches, not files read, so a search that matched nothing
+  never reached it and read the entire bucket in one go, however large. It now
+  counts files read. When nothing has matched in that slice, the page says "No
+  results yet" and offers **Keep searching**, rather than claiming there are no
+  results in files it has not looked at.
+
+  Matching folders are also no longer searched a second time (the search already
+  reads everything inside them), and "Load more" no longer appears for a search
+  that has finished. `search()` in the S3 API now also reports `scannedKeys`,
+  how many objects a page listed.
+
+- 4e3d88c: List a folder once per refresh, not twice
+
+  The folder view and the recent-items list are built from the same listing of
+  the same folder, and every refresh, after an upload, a new folder or a rename,
+  fetched that listing twice at the same moment. They now share one request when
+  they are refreshed together. A refresh asked for after another read had
+  already started still reads again, so it never shows what was there before the
+  change it was asked for.
+
+- 17e06ad: Simplify the Discord invite boxes
+
+  The Join Discord box, the landing page's Discord banner and the docs home's
+  community card no longer show the rocket art, the "Every other day @ 5 PM UTC"
+  badge or the calendar art and day row.
+
+- dbf7a0b: Instant search result chunks, one place for S3 keys, and two small
+  cleanups
+
+  - **Search results appear at once.** The search page reveals long result lists
+    a hundred at a time. Each chunk used to wait 300 ms behind a timer for
+    results already in memory, and the timer was started inside a state updater,
+    which React may run twice. A chunk now appears as soon as you scroll near
+    the end or press the button, and a list that still fits on screen keeps
+    filling. The "Loading more items..." spinner, which only ever showed that
+    timer, is gone. (#79)
+  - **Searching re-renders less.** The search hook subscribed to the whole
+    search store, so every page a streaming search wrote re-rendered every
+    component using it, even for another search. It now subscribes only to what
+    it reads. (#106)
+  - **One place turns a path into an S3 key.** The rename service and the unique
+    name check each had their own copy of `generateS3Key`'s path handling. Both
+    now use it, which also fixes renaming a folder inside a path given without
+    its trailing slash: `docs` and `photos` made `docsphotos/`. (#67)
+  - **Renaming a folder from search results renames it where it is.** The
+    rename, and its check for a folder of the same name, took the folder being
+    browsed as the parent. A search result `a/b/photos/` renamed to `pictures`
+    from the bucket root was moved, whole, to `pictures/` at the root, and "Keep
+    both" could pick a name already taken there and copy onto that folder. The
+    rename, the check and "Keep both" now all use the folder's own place.
+  - **A new search scope starts at the first chunk**, like a new query; it used
+    to open already expanded.
+  - **Cache keys are tested.** The drive store's cache keys come from one
+    helper, now covered by tests. (#71)
+  - **No placeholder handlers.** The browse page passed three empty click
+    handlers down to the file list. (#72)
+
+- 4e3d88c: Stop the grid view downloading every image again, and skip huge ones
+
+  A bucket holds only the originals, so each thumbnail in the grid view is the
+  whole image. Three things made that worse than it had to be:
+
+  - The size limit was checked against the size as displayed, 400 for "400 MB",
+    so no image was ever too big for a thumbnail. The check now uses bytes, with
+    a 10 MB limit for thumbnails. Larger images show their icon, and still open
+    in the preview.
+  - Each thumbnail signed a new link to its image every time it appeared. A new
+    link is a new address to the browser, so scrolling or coming back to a
+    folder downloaded every image again. The same image now gets the same link
+    for as long as it lasts, and the response tells the browser it may keep the
+    image for that long. `getSignedUrl` gains `responseCacheControl` for this.
+  - The component's hooks ran after an early return, so their number changed
+    once sign-in finished.
+
+  Images also decode off the main thread now.
+
+- 4e3d88c: Sign a fresh thumbnail link when the cached one has expired
+
+  Grid thumbnails reuse one signed link per image, and load the image only once
+  the tile is scrolled into view. A link handed out near the end of its hour
+  could be dead by then: the tile showed its file icon instead, and every tile
+  after it was handed the same dead link.
+
+  When a thumbnail will not load, the tile now drops that link from the cache,
+  signs a fresh one and tries once more, showing the icon in the meantime. An
+  image that fails on the fresh link too keeps the icon. A link signed again
+  within the same second is the same link, so then the tile waits a second and
+  signs once more.
+
+- 1197cee: Thumbnails load only for cards on screen, four at a time, and a card
+  that scrolls away before its image arrives stops the download. Home's
+  suggestions say when they come from part of a folder, for example "Recent
+  among the first 1,000 items".
+- e340b7c: Point every Discord link at the new permanent invite,
+  https://discord.gg/5t5yMy5NUd.
+- 4e3d88c: Show running uploads as uploading from the moment their cards appear
+
+  The upload manager starts the first few files of a drop while it is still
+  being handed them, before their cards exist, so the event saying so went
+  nowhere. Those cards said "Queued" while their files were uploading, until the
+  next event for each came along, which for a small file was "Completed".
+
+  A card now starts from the manager's own account of where its upload is.
+
+- 4e3d88c: Store uploaded files under their real content type
+
+  Multipart uploads sent no Content-Type, so S3 stored every file uploaded in
+  the default mode as `binary/octet-stream`. The app's own previews override the
+  type and hid this, but anything else reading the object saw only bytes: a
+  shared link to a photo downloaded it instead of showing it, and the details
+  panel reported every file as binary.
+
+  `MultipartUploader` now sets the type when it creates the upload, and on the
+  single request small files use. `UploadManager.addUpload`,
+  `SignedUrlUploadManager.addUpload` and `uploadMultipartParallely` take an
+  optional `contentType`. Without one they use the file's own `type`, as before.
+
+  The app passes the type the browser reports, or the one the file's extension
+  implies when the browser reports none, which is common for HEIC photos and
+  some video formats on Windows.
+
+- 4e3d88c: Say why an upload failed
+
+  A failed upload's row only ever said "Failed". The reason the upload manager
+  gave was dropped twice on its way to the panel: the event handler kept just
+  the status and progress, and the panel never passed a reason to an upload's
+  row even when it had one. A key without permission and a dropped connection
+  looked the same, though only one of them is worth retrying.
+
+  The row now shows the reason, such as "Access Denied". A folder shows its own
+  reason when it could not start at all, and otherwise the reason of the first
+  of its files that failed. Retrying clears it.
+
+- 4e3d88c: Redesign the notices in the upload panel
+
+  A notice ("Not verified", "Renamed" and so on) put a small capitalised label
+  beside its explanation, which squeezed the explanation into a narrow column
+  five or six lines tall, and every kind looked the same apart from the label's
+  colour.
+
+  Each notice is now a small callout: an icon and a title on the top line with
+  the dismiss button, and the explanation at full width beneath. Warnings ("Not
+  verified", "Replaced") sit on an amber tint, renames on a blue one and skips
+  on a neutral one. The amber is a new `--warning` theme colour that is readable
+  in both themes; the old one was 2.1:1 on white. The dismiss button is bigger
+  and shows focus, and the "1 notice · Clear all" row only appears for two or
+  more.
+
+- 4e3d88c: Retry uploads that fail, by themselves and on request
+
+  An upload got one chance. A dropped connection, a few seconds offline or a
+  busy server failed it for good, and the only way to try again was to drop the
+  file again.
+
+  Both upload managers now retry a failure that may clear by itself up to three
+  times, 2, 8 and 30 seconds apart, and while the browser is offline they wait
+  for the connection to come back rather than spending a retry. A multipart
+  upload resumes its session, so the parts already sent stay sent. Refusals that
+  will only come back the same, such as a 403, are not retried. The delays can
+  be set with `retryDelaysMs`.
+
+  Signed-URL uploads also give up on a request that sends nothing for a minute.
+  Before, a connection that went quiet without failing left the upload hanging
+  for good.
+
+  An upload that still fails shows a Retry button in the upload panel, backed by
+  a new `retryUpload(id)` on both managers. For a folder it retries only the
+  files that failed.
+
+- 4e3d88c: Use the theme's warning and error colours for an upload row's status
+
+  An upload row said "Paused" in `#f59e0b` and "Failed" or "Upload cancelled" in
+  `#ef4444`, fixed colours that read at 2.1:1 and 3.8:1 on a white panel and did
+  not follow the dark theme. They now use `--warning` and `--destructive`, like
+  the upload notices.
+
+- 4e3d88c: Keep the page responsive while uploading thousands of files
+
+  Every change to an upload card copied the whole list of cards and redrew the
+  upload panel, and a drop sent several changes per file. The cost grew with the
+  square of the drop: on one test machine, 4,000 files took 2.7 seconds of
+  frozen page just to show their cards and 5.5 seconds for each round of
+  progress.
+
+  A drop's cards are now added in one go, and the upload manager's events reach
+  the cards in batches, ten times a second. For the same 4,000 files, showing
+  the cards takes under a millisecond and a round of progress costs about 1.4
+  milliseconds per batch. A folder is checked for completion once per batch
+  instead of once per finished file, the panel works out a folder's status in
+  one pass over its files instead of up to eight, and closing the panel clears
+  every card in one go. Removing a folder card now removes its file cards too,
+  rather than leaving them behind to slow down every later drop.
+
+- 4e3d88c: Ask before closing the tab while an upload is still running
+
+  Closing or reloading the tab mid-upload ended the upload without a word, and a
+  multipart one left its parts in the bucket. Only a running delete asked first.
+
+  The browser now asks before leaving while any upload is queued, uploading or
+  paused, and while a dropped folder is still being read and checked. Finished,
+  failed and cancelled uploads do not hold the tab.
+
+- 05e2525: Stop the uploader writing your file names to browser storage
+
+  Every part of a multipart upload wrote an entry to `localStorage`, under
+  `upload:<file name>:<key>`, holding the file's name, its key, its size and the
+  id of the upload. It was there so an upload could resume. Nothing ever read
+  it: pausing and resuming work from what the uploader already holds in memory.
+  An upload that finished or was cancelled removed its entry, but one that
+  failed, or was still running when the tab closed, left it there for good.
+
+  It was also missing from the list of what we store in your browser, which the
+  privacy policy is generated from. The check that keeps that list honest reads
+  the app's source, and this write was in `@opndrive/s3-api`.
+
+  The uploader no longer touches browser storage at all, and a test in the
+  package now fails if anything in it does. As a side effect `MultipartUploader`
+  no longer needs a `localStorage` to exist, so it can be constructed in Node or
+  a worker. The app removes any entries an earlier version left behind the next
+  time it loads.
+
+- 4e3d88c: Fix the preview viewers' crashes on sign-in, Retry that did nothing,
+  and more
+
+  The image, video, audio, code and spreadsheet viewers, and the details panel's
+  file information, each waited for the session before setting themselves up.
+  That changed how React saw them the moment sign-in finished, which can crash a
+  preview that was already open. They now set up the same way every time.
+
+  Along the way:
+
+  - **Try again** after a failed preview did nothing. It cleared the error and
+    showed "Loading" for good, because nothing asked for the file again. It does
+    now.
+  - Every image preview downloaded the image twice, once for a leftover check
+    that used the result for nothing.
+  - Zooming an image with the mouse wheel never worked, because the zoom was
+    wired up before the image had appeared.
+  - Clicking quickly from one file to another could show the first file's
+    details for the second.
+
+- 446e26f: Move the spreadsheet preview to xlsx 0.20.3
+
+  The spreadsheet preview parsed files with `xlsx` 0.18.5, which has a prototype
+  pollution bug (CVE-2023-30533) and a regular expression denial of service
+  (CVE-2024-22363). Both are fixed in 0.20.3, but SheetJS stopped publishing to
+  npm after 0.18.5, so the fixed release comes from their own CDN, which is the
+  install SheetJS documents. The URL names the exact version.
+
+  Dependabot cannot see a CDN dependency, so this one has to be bumped by hand.
+
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [a707210]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [05e2525]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [96e58e2]
+- Updated dependencies [3ef1d98]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [4e3d88c]
+- Updated dependencies [05e2525]
+  - @opndrive/s3-api@3.2.0
+
 ## 3.1.1
 
 ### Patch Changes

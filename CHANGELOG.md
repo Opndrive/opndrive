@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.0
+
+### Minor Changes
+
+- Opndrive v3.2.0 Release
+
 ## 3.1.1
 
 - See `frontend/CHANGELOG.md` and `s3-api/CHANGELOG.md` for detailed release
