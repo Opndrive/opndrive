@@ -81,9 +81,83 @@ function describe(plan: ZipPlan) {
   );
 }
 
+/** The most entries the plain end record can count; at this many, the count is in a Zip64 one. */
+const MAX_PLAIN_ENTRIES = 0xffff;
+const MAX_32_BITS = BigInt(0xffffffff);
+const END_RECORD_BYTES = 22;
+/** A Zip64 end record and the locator that points to it. */
+const ZIP64_END_BYTES = 76;
+const nameEncoder = new TextEncoder();
+
+/**
+ * Whether the archive needs a Zip64 end record that client-zip will not write.
+ *
+ * From 65,535 entries the plain end record cannot hold the count, and a Zip64
+ * end record has to give it. client-zip writes one only when a file, or where
+ * the central directory starts, passes 4 GiB, so a folder of that many small
+ * files got none: an extractor that trusts the count saw 65,535 entries at
+ * most. The layout is worked out here as client-zip lays it out, and checked
+ * against its own prediction. Should a version of it ever lay it out another
+ * way, nothing is added, rather than something wrong.
+ */
+function needsOwnZip64End(plan: ZipPlan, predicted: bigint): boolean {
+  if (plan.entries.length < MAX_PLAIN_ENTRIES) return false;
+
+  // Each entry: a 30-byte local header and a 16-byte data descriptor around
+  // its name and bytes, then a 46-byte central directory record with its name.
+  let local = BigInt(0);
+  let central = BigInt(0);
+  for (const entry of plan.entries) {
+    const size = entry.kind === 'file' ? BigInt(entry.size) : BigInt(0);
+    // Past 4 GiB client-zip writes the Zip64 end record itself.
+    if (size >= MAX_32_BITS) return false;
+    const name = BigInt(nameEncoder.encode(entry.path).byteLength);
+    local += BigInt(46) + name + size;
+    central += BigInt(46) + name;
+  }
+  if (local >= MAX_32_BITS) return false;
+
+  return predicted === local + central + BigInt(END_RECORD_BYTES);
+}
+
+/** How long client-zip's archive is, and whether the Zip64 end record is added to it. */
+function layoutOf(plan: ZipPlan) {
+  const predicted = predictLength(describe(plan));
+  const ownZip64End = needsOwnZip64End(plan, predicted);
+  const zipLength = Number(predicted);
+  return { zipLength, ownZip64End, length: zipLength + (ownZip64End ? ZIP64_END_BYTES : 0) };
+}
+
 /** The exact length of the archive this plan makes. */
 export function archiveLength(plan: ZipPlan): number {
-  return Number(predictLength(describe(plan)));
+  return layoutOf(plan).length;
+}
+
+/**
+ * The Zip64 end record for an archive of `count` entries whose central
+ * directory starts at `offset` and is `size` bytes long, with its locator.
+ * Both go just before the plain end record.
+ */
+function zip64End(count: number, size: number, offset: number): Uint8Array {
+  const bytes = new Uint8Array(ZIP64_END_BYTES);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 0x06064b50, true);
+  // The size of the rest of the record.
+  view.setBigUint64(4, BigInt(44), true);
+  // Made by, and needed to extract: version 4.5, the one with Zip64.
+  view.setUint16(12, 45, true);
+  view.setUint16(14, 45, true);
+  // Bytes 16 to 23: this disk and the one the directory starts on, both 0.
+  view.setBigUint64(24, BigInt(count), true);
+  view.setBigUint64(32, BigInt(count), true);
+  view.setBigUint64(40, BigInt(size), true);
+  view.setBigUint64(48, BigInt(offset), true);
+
+  view.setUint32(56, 0x07064b50, true);
+  // Where the record above starts: right after the central directory.
+  view.setBigUint64(64, BigInt(offset + size), true);
+  view.setUint32(72, 1, true);
+  return bytes;
 }
 
 function abortError(): DOMException {
@@ -186,7 +260,7 @@ export function createArchive(options: ArchiveOptions): FolderArchive {
   const { plan, read } = options;
   const limits = options.prefetch ?? DEFAULT_PREFETCH;
   const interval = options.progressIntervalMs ?? 250;
-  const length = archiveLength(plan);
+  const { length, zipLength, ownZip64End } = layoutOf(plan);
 
   // Reads stop when the caller aborts, and when the archive stops for any
   // other reason, so nothing fetched ahead outlives it.
@@ -196,6 +270,21 @@ export function createArchive(options: ArchiveOptions): FolderArchive {
   else options.signal.addEventListener('abort', stopReads, { once: true });
 
   const prefetcher = new Prefetcher(plan, read, reads.signal, limits);
+
+  /**
+   * A file's bytes, stopping every other read if they fail. A failed file
+   * ends the archive, and client-zip does not say so to the entries it was
+   * reading: files fetched ahead would go on downloading, and retrying, for
+   * an archive that is already over.
+   */
+  async function* failingTogether(chunks: AsyncIterable<Uint8Array>) {
+    try {
+      yield* chunks;
+    } catch (error) {
+      stopReads();
+      throw error;
+    }
+  }
   /** One date for entries the listing gave none, so the archive does not depend on when each was reached. */
   const fallbackDate = new Date();
 
@@ -242,7 +331,13 @@ export function createArchive(options: ArchiveOptions): FolderArchive {
       }
 
       const fetched = prefetcher.take(index);
-      const input = fetched ? await fetched : read(entry, reads.signal);
+      let input: Uint8Array | AsyncIterable<Uint8Array>;
+      try {
+        input = fetched ? await fetched : failingTogether(read(entry, reads.signal));
+      } catch (error) {
+        stopReads();
+        throw error;
+      }
       writing = true;
 
       return {
@@ -267,14 +362,56 @@ export function createArchive(options: ArchiveOptions): FolderArchive {
 
   const zip = makeZip(entries);
 
+  /** Where client-zip's plain end record starts, which the Zip64 one goes before. */
+  const endAt = zipLength - END_RECORD_BYTES;
+  let zipBytes = 0;
+  const endRecord: Uint8Array[] = [];
+
   const counted = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      bytesWritten += chunk.byteLength;
-      controller.enqueue(chunk);
+      const start = zipBytes;
+      zipBytes += chunk.byteLength;
+
+      let out = chunk;
+      if (ownZip64End && zipBytes > endAt) {
+        // The plain end record is held back until the archive is complete.
+        out = chunk.subarray(0, Math.max(0, endAt - start));
+        endRecord.push(chunk.subarray(out.byteLength));
+      }
+      if (out.byteLength > 0) {
+        bytesWritten += out.byteLength;
+        controller.enqueue(out);
+      }
       report(false);
     },
     flush(controller) {
       options.signal.removeEventListener('abort', stopReads);
+
+      if (ownZip64End) {
+        const held = endRecord.reduce((total, part) => total + part.byteLength, 0);
+        const record = new Uint8Array(Math.max(held, END_RECORD_BYTES));
+        let offset = 0;
+        for (const part of endRecord) {
+          record.set(part, offset);
+          offset += part.byteLength;
+        }
+        const view = new DataView(record.buffer);
+        const directorySize = view.getUint32(12, true);
+        const directoryAt = view.getUint32(16, true);
+        if (
+          held !== END_RECORD_BYTES ||
+          view.getUint32(0, true) !== 0x06054b50 ||
+          directoryAt + directorySize !== endAt
+        ) {
+          controller.error(new Error('The archive did not end the way it was planned to.'));
+          return;
+        }
+        for (const bytes of [zip64End(plan.entries.length, directorySize, directoryAt), record]) {
+          bytesWritten += bytes.byteLength;
+          controller.enqueue(bytes);
+        }
+      }
+
       report(true);
       // Every file is held to its listed size, so this cannot happen unless
       // something here is wrong. Failing beats a "finished" archive that is

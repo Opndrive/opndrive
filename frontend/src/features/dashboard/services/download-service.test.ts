@@ -583,6 +583,41 @@ describe('downloadFolder', () => {
     );
   });
 
+  it('stops what it fetched ahead when the browser ends the download', async () => {
+    // Cancelled from the browser's own downloads list, say: the job learns of
+    // it from the target, not from this signal, and nothing else stops the
+    // files it was fetching ahead.
+    const { provider } = folderApi({ 'photos/Trip/a.txt': 'hello', 'photos/Trip/b.txt': 'there' });
+    const aheadSignals: AbortSignal[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith(encodeURIComponent('photos/Trip/a.txt'))) {
+          return streamingResponse([Uint8Array.from([104, 101, 108, 108, 111])]);
+        }
+        aheadSignals.push(init!.signal!);
+        return new Promise<Response>((_, reject) =>
+          init!.signal!.addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError'))
+          )
+        );
+      })
+    );
+    const target: SaveTarget = {
+      ...collectingTarget().target,
+      async write(open) {
+        await open().getReader().read();
+        await vi.waitFor(() => expect(aheadSignals).toHaveLength(1));
+        throw new DOMException('The download was cancelled in the browser.', 'AbortError');
+      },
+    };
+
+    const outcome = await createDownloadService(provider).downloadFolder(folder, target);
+
+    expect(outcome).toBe('cancelled');
+    expect(aheadSignals[0]!.aborted).toBe(true);
+  });
+
   it('never waits for another tab saving the same folder', async () => {
     // Locks are shared by every tab of the site. One that waited for a lock
     // of the same name would sit on "Finding files" until the other finished.

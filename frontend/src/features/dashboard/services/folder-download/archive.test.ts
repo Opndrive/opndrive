@@ -107,6 +107,63 @@ describe('the archive', () => {
   });
 });
 
+describe('a folder of 65,535 files or more', () => {
+  // More than the plain end record can count. client-zip writes the Zip64 end
+  // record only past 4 GiB, so for small files it has to be added.
+  const one = Uint8Array.from([120]);
+  const manyFiles = (count: number) =>
+    planZip(
+      'f',
+      'f/',
+      Array.from({ length: count }, (_, i) => ({ key: `f/${i}.txt`, size: 1 }))
+    );
+  const readOne = () =>
+    vi.fn(async function* () {
+      yield one;
+    });
+
+  /** Where a Zip64 end record says the archive's entries are, and how many. */
+  function zip64Count(zip: Uint8Array): bigint | null {
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const locator = zip.byteLength - 22 - 20;
+    if (locator < 0 || view.getUint32(locator, true) !== 0x07064b50) return null;
+    const record = Number(view.getBigUint64(locator + 8, true));
+    expect(view.getUint32(record, true)).toBe(0x06064b50);
+    return view.getBigUint64(record + 32, true);
+  }
+
+  it('gives the count in a Zip64 end record, and every entry can be read', async () => {
+    const count = 65_600;
+    const plan = manyFiles(count);
+
+    const archive = build({ plan, read: readOne() });
+    const zip = await drain(archive.stream);
+
+    expect(zip.byteLength).toBe(archive.length);
+    expect(archiveLength(plan)).toBe(archive.length);
+    expect(zip64Count(zip)).toBe(BigInt(count));
+    // fflate reads the count from the Zip64 record when the plain one is full.
+    expect(Object.keys(unzipSync(zip))).toHaveLength(count);
+  }, 120_000);
+
+  it('gives it from exactly 65,535, where the plain count means "see the Zip64 record"', async () => {
+    const plan = manyFiles(65_535);
+
+    const zip = await drain(build({ plan, read: readOne() }).stream);
+
+    expect(zip64Count(zip)).toBe(BigInt(65_535));
+  }, 120_000);
+
+  it('adds none to an archive the plain end record can count', async () => {
+    const plan = manyFiles(65_534);
+
+    const zip = await drain(build({ plan, read: readOne() }).stream);
+
+    expect(zip64Count(zip)).toBeNull();
+    expect(zip.byteLength).toBe(archiveLength(plan));
+  }, 120_000);
+});
+
 describe('progress', () => {
   it('ends with every byte and every file counted', async () => {
     const { plan, contents } = folder({ 'f/a.txt': 'hello', 'f/b.txt': 'there' });
@@ -313,6 +370,66 @@ describe('stopping', () => {
     } finally {
       process.off('unhandledRejection', unhandled);
     }
+  });
+
+  // Small files are fetched past a large one; when a file fails, the archive
+  // is over and nothing it fetched ahead may go on downloading, or retrying.
+  const smallOnly: PrefetchLimits = {
+    maxFileBytes: 4,
+    maxBufferedBytes: 1024,
+    maxInFlight: 4,
+    maxAhead: 10,
+  };
+
+  /** Reads that wait until they are stopped, recording their signals. */
+  function waitingReads() {
+    const signals = new Map<string, AbortSignal>();
+    const wait = async (key: string, signal: AbortSignal) => {
+      signals.set(key, signal);
+      await new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(new DOMException('stop', 'AbortError')))
+      );
+    };
+    return { signals, wait };
+  }
+
+  it('stops the files fetched ahead when the file being written fails', async () => {
+    const { plan } = folder({ 'f/a.txt': 'hello', 'f/b.txt': 'ok', 'f/c.txt': 'ok' });
+    const failure = new Error('It is no longer in the bucket.');
+    const ahead = waitingReads();
+    const read = vi.fn(async function* (entry: ZipFileEntry, signal: AbortSignal) {
+      if (entry.key === 'f/a.txt') {
+        yield bytes('hel');
+        await vi.waitFor(() => expect(ahead.signals.size).toBe(2));
+        throw failure;
+      }
+      await ahead.wait(entry.key, signal);
+      yield bytes('ok');
+    });
+
+    const archive = build({ plan, read, prefetch: smallOnly });
+
+    await expect(drain(archive.stream)).rejects.toBe(failure);
+    expect([...ahead.signals.values()].every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it('stops the other files fetched ahead when one of them fails', async () => {
+    const { plan } = folder({ 'f/a.txt': 'ok', 'f/b.txt': 'ok', 'f/c.txt': 'ok' });
+    const failure = new Error('These keys are not allowed to read it.');
+    const ahead = waitingReads();
+    const read = vi.fn(async function* (entry: ZipFileEntry, signal: AbortSignal) {
+      if (entry.key === 'f/a.txt') {
+        await vi.waitFor(() => expect(ahead.signals.size).toBe(2));
+        throw failure;
+      }
+      await ahead.wait(entry.key, signal);
+      yield bytes('ok');
+    });
+
+    const archive = build({ plan, read, prefetch: smallOnly });
+
+    await expect(drain(archive.stream)).rejects.toBe(failure);
+    expect([...ahead.signals.values()].every((signal) => signal.aborted)).toBe(true);
   });
 
   it('starts nothing when already aborted', async () => {

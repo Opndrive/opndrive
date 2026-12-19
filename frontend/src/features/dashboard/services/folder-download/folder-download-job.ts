@@ -115,8 +115,25 @@ async function listFolder(
  *   describeFolderJobError.
  */
 export async function runFolderDownload(options: FolderJobOptions): Promise<FolderJobResult> {
+  // Progress stops with the job. A read still retrying after the job has
+  // failed would otherwise report the download running again, over the row
+  // that says why it stopped.
+  let over = false;
+  const emit = (progress: FolderJobProgress) => {
+    if (!over) options.onProgress?.(progress);
+  };
+  try {
+    return await saveFolder(options, emit);
+  } finally {
+    over = true;
+  }
+}
+
+async function saveFolder(
+  options: FolderJobOptions,
+  emit: (progress: FolderJobProgress) => void
+): Promise<FolderJobResult> {
   const { target, signal } = options;
-  const emit = options.onProgress ?? (() => {});
 
   let objects: ListedObject[];
   try {

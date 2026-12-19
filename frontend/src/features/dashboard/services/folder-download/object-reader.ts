@@ -51,8 +51,9 @@ export interface ReadObjectOptions {
 /**
  * About two minutes in all. Long enough for a router restart or a Wi-Fi
  * hand-over, short enough that a bucket that has really gone away is reported.
- * Every byte that arrives resets the count, so a long file that drops now and
- * then is never failed for drops it recovered from.
+ * An attempt that gets further into the file than the one before resets the
+ * count, so a long file that drops now and then is never failed for drops it
+ * recovered from.
  */
 export const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [
   1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000,
@@ -170,15 +171,19 @@ export async function* readObject(
   /** The version being read, from the first answer. A resumed read must be the same one. */
   let version: string | null = null;
   /**
-   * Whether asking for the rest of the file with a Range header works. A
-   * bucket's CORS policy may not allow the header, and the browser then fails
-   * the request without an answer, which looks exactly like a dropped
-   * connection. After one such failure the rest is read by asking for the
-   * whole file again and skipping what was already handed on: slower, but it
-   * needs nothing from the policy.
+   * Whether the storage has answered a Range request with the range. From
+   * then on, a ranged request that fails is a dropped connection, never the
+   * header being refused.
    */
-  let rangeWorks = true;
-  /** Failed attempts since bytes last arrived. */
+  let rangeAnswered = false;
+  /**
+   * How far into the file the last attempt that got any bytes reached,
+   * counting bytes it skipped. An attempt that gets further than that is
+   * progress, even while it is only reading again what was handed on; one
+   * that keeps breaking at the same place is not.
+   */
+  let lastReach = 0;
+  /** Failed attempts since an attempt last got further than the one before. */
   let failures = 0;
 
   async function retryOrGiveUp(error: unknown): Promise<void> {
@@ -203,19 +208,41 @@ export async function* readObject(
     if (signal.aborted) throw abortError();
 
     const resuming = delivered > 0;
-    const ranged = resuming && rangeWorks;
+    let ranged = resuming;
+
+    let url: string;
+    try {
+      url = await options.sign(key);
+    } catch (error) {
+      await retryOrGiveUp(error);
+      continue;
+    }
 
     let response: Response;
     try {
-      const url = await options.sign(key);
       response = await fetchImpl(url, {
         signal,
         headers: ranged ? { Range: `bytes=${delivered}-` } : undefined,
       });
     } catch (error) {
-      if (ranged && !isAbort(error, signal)) rangeWorks = false;
-      await retryOrGiveUp(error);
-      continue;
+      if (!ranged || rangeAnswered || isAbort(error, signal)) {
+        await retryOrGiveUp(error);
+        continue;
+      }
+      // A bucket whose CORS policy does not allow the Range header fails the
+      // request without an answer, exactly as a connection that is still down
+      // does. Asking again at once without the header tells the two apart.
+      // An answer means the header was refused, and the rest is read from the
+      // start, skipping what was handed on: slower, but it needs nothing from
+      // the policy. No answer means the connection is down, and the next try
+      // asks for the range again.
+      try {
+        response = await fetchImpl(url, { signal });
+        ranged = false;
+      } catch (probeError) {
+        await retryOrGiveUp(probeError);
+        continue;
+      }
     }
 
     const { status } = response;
@@ -244,6 +271,8 @@ export async function* readObject(
       throw new ObjectReadError(key, 'unavailable', `The storage answered ${status}.`);
     }
 
+    if (partial) rangeAnswered = true;
+
     const answeredVersion = versionOf(response);
     if (!resuming) {
       version = answeredVersion;
@@ -268,6 +297,9 @@ export async function* readObject(
 
     /** Bytes at the start of this answer that were handed on already. */
     let skip = partial ? 0 : delivered;
+    /** Where in the file this answer has got to, skipped bytes included. */
+    let position = partial ? delivered : 0;
+    let received = false;
 
     if (!response.body) {
       if (expectedLength === 0 && delivered === size) return;
@@ -282,6 +314,10 @@ export async function* readObject(
         const { done, value } = await reader.read();
         if (done) break;
         if (!value || value.byteLength === 0) continue;
+
+        received = true;
+        position += value.byteLength;
+        if (position > lastReach) failures = 0;
 
         let chunk = value;
         if (skip > 0) {
@@ -298,7 +334,6 @@ export async function* readObject(
         }
 
         delivered += chunk.byteLength;
-        failures = 0;
         yield chunk;
       }
       finished = true;
@@ -308,6 +343,7 @@ export async function* readObject(
       await retryOrGiveUp(error);
       continue;
     } finally {
+      if (received) lastReach = position;
       // Releases the connection when this ends early: an error, an abort, or
       // the consumer no longer wanting the rest.
       if (!finished) void reader.cancel().catch(() => {});

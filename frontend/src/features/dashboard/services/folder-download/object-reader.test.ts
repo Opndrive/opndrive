@@ -138,6 +138,94 @@ describe('a connection that drops partway', () => {
     expect(calls[2]!.headers).toBeUndefined();
   });
 
+  it('asks for the range again when the connection is still down, rather than start over', async () => {
+    // The ranged request and the one without the header both get no answer:
+    // the network is down, not the header refused.
+    const { fetchImpl, calls } = fetchAnswering(
+      { chunks: ['hel'], headers: etag, breakWith: new TypeError('network error') },
+      new TypeError('Failed to fetch'),
+      new TypeError('Failed to fetch'),
+      { status: 206, chunks: ['lo'], headers: etag }
+    );
+
+    await expect(readAll(options({ fetch: fetchImpl }))).resolves.toBe('hello');
+    expect(calls.map((call) => call.headers)).toEqual([
+      undefined,
+      { Range: 'bytes=3-' },
+      undefined,
+      { Range: 'bytes=3-' },
+    ]);
+  });
+
+  it('keeps asking for the range after signing fails', async () => {
+    const { fetchImpl, calls } = fetchAnswering(
+      { chunks: ['hel'], headers: etag, breakWith: new TypeError('network error') },
+      { status: 206, chunks: ['lo'], headers: etag }
+    );
+    let signed = 0;
+    const sign = async () => {
+      signed += 1;
+      if (signed === 2) throw new TypeError('Failed to fetch');
+      return `https://bucket.example/f/hello.txt?sig=${signed}`;
+    };
+
+    await expect(readAll(options({ fetch: fetchImpl, sign }))).resolves.toBe('hello');
+    expect(calls[1]!.headers).toEqual({ Range: 'bytes=3-' });
+  });
+
+  it('takes a failed ranged request for a drop once a range has been answered', async () => {
+    const { fetchImpl, calls } = fetchAnswering(
+      { chunks: ['h'], headers: etag, breakWith: new TypeError('drop') },
+      { status: 206, chunks: ['e'], headers: etag, breakWith: new TypeError('drop') },
+      new TypeError('Failed to fetch'),
+      { status: 206, chunks: ['llo'], headers: etag }
+    );
+
+    await expect(readAll(options({ fetch: fetchImpl }))).resolves.toBe('hello');
+    expect(calls.map((call) => call.headers)).toEqual([
+      undefined,
+      { Range: 'bytes=1-' },
+      { Range: 'bytes=2-' },
+      { Range: 'bytes=2-' },
+    ]);
+  });
+
+  it('counts reading again what it had as progress, when each try gets further', async () => {
+    // A bucket that refuses the Range header: every resume reads from the
+    // start. Two retries allowed, three drops while reading again.
+    const refused = new TypeError('Failed to fetch');
+    const { fetchImpl } = fetchAnswering(
+      { chunks: ['hel'], headers: etag, breakWith: new TypeError('drop') },
+      refused,
+      { chunks: ['h'], headers: etag, breakWith: new TypeError('drop') },
+      refused,
+      { chunks: ['h', 'e'], headers: etag, breakWith: new TypeError('drop') },
+      refused,
+      { chunks: ['h', 'e', 'llo'], headers: etag }
+    );
+
+    await expect(readAll(options({ fetch: fetchImpl, retryDelaysMs: [1, 1] }))).resolves.toBe(
+      'hello'
+    );
+  });
+
+  it('gives up on a file that keeps breaking at the same place', async () => {
+    const refused = new TypeError('Failed to fetch');
+    const { fetchImpl } = fetchAnswering(
+      { chunks: ['hel'], headers: etag, breakWith: new TypeError('drop') },
+      refused,
+      { chunks: ['h', 'e'], headers: etag, breakWith: new TypeError('drop') },
+      refused,
+      { chunks: ['h', 'e'], headers: etag, breakWith: new TypeError('drop') },
+      refused,
+      { chunks: ['h', 'e'], headers: etag, breakWith: new TypeError('drop') }
+    );
+
+    await expect(
+      readAll(options({ fetch: fetchImpl, retryDelaysMs: [1, 1, 1] }))
+    ).rejects.toMatchObject({ failure: 'unavailable' });
+  });
+
   it('skips what it had when the server ignores the range and sends it all', async () => {
     const { fetchImpl } = fetchAnswering(
       { chunks: ['hel'], headers: etag, breakWith: new TypeError('network error') },

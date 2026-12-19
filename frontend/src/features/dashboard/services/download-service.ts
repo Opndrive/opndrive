@@ -403,6 +403,11 @@ class DownloadService {
       });
       return 'saved';
     } catch (error) {
+      // Whatever of the job is still going is for an archive that is over:
+      // files fetched ahead, a read waiting to retry. The browser may have
+      // ended it, or a file, without this signal knowing.
+      controller.abort();
+
       if (isAbortError(error)) {
         onProgress?.({ ...base, status: 'cancelled', progress: 0 });
         return 'cancelled';

@@ -216,6 +216,32 @@ describe('when it cannot be saved', () => {
     expect(seen.at(-1)!.retrying).toBe(false);
     expect(decoder.decode(unzipSync(result.bytes!)['Trip/b'])).toBe('there');
   });
+
+  it('reports nothing more once it has failed, though a file fetched ahead was retrying', async () => {
+    // The row says why the download stopped; a late "retrying" would put it
+    // back to running, for good.
+    const store = bucket({ 'photos/Trip/a': 'hello', 'photos/Trip/b': 'there' });
+    store.fetchSpy.mockImplementation(async (input: RequestInfo | URL) => {
+      const key = decodeURIComponent(new URL(String(input)).pathname.slice(1));
+      if (key === 'photos/Trip/a') return new Response('NoSuchKey', { status: 404 });
+      throw new TypeError('Failed to fetch');
+    });
+    const { target } = collectingTarget();
+    const progress = vi.fn();
+
+    await expect(
+      runFolderDownload(
+        options(store, target, { onProgress: progress, retryDelaysMs: [10, 10, 10, 10, 10, 10] })
+      )
+    ).rejects.toMatchObject({ name: 'ObjectReadError' });
+    const reported = progress.mock.calls.length;
+    const fetched = store.fetchSpy.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(progress).toHaveBeenCalledTimes(reported);
+    // And the file fetched ahead stopped trying.
+    expect(store.fetchSpy).toHaveBeenCalledTimes(fetched);
+  });
 });
 
 describe('stopping', () => {
