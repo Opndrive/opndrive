@@ -33,8 +33,25 @@ export type { FolderListing } from './folder-listing';
 export const PAGE_SIZE = 1000;
 
 type Store = {
+  /**
+   * The session's provider, or null before there is one: on first load while
+   * the stored session is read, after a disconnect, and between a bucket
+   * switch clearing the store and the new session arriving.
+   *
+   * Set by ZustandBridge alone, which mirrors it from AuthContext for every
+   * route at once. Pages used to inject it themselves, each in its own effect,
+   * so whether the store had a session depended on which page rendered first
+   * and on the order of its effects.
+   */
   apiS3: BYOS3ApiProvider | null;
-  setApiS3: (api: BYOS3ApiProvider) => void;
+  /**
+   * Hands the store the session's provider, or null when there is none.
+   *
+   * A different provider is a different session: what was read with the old
+   * one is forgotten first, as `clearAllData` does. A read asked for while
+   * there was no session runs once one arrives, rather than being dropped.
+   */
+  setApiS3: (api: BYOS3ApiProvider | null) => void;
   /**
    * One listing per folder, keyed '/' for the bucket root and by prefix
    * otherwise. The only copy of what the drive shows: browse, the home page's
@@ -131,6 +148,27 @@ const openRequests = new Map<string, OpenRequest>();
  * the stale response read as current.
  */
 let requestCounter = 0;
+
+/**
+ * Whether the folder on screen asked to be read while there was no session.
+ *
+ * Its read is made when the session arrives instead of being dropped. A page
+ * that asked too early used to get nothing back and never asked again, so the
+ * folder sat on its skeleton for good. Ending a session forgets the request:
+ * it was made for a folder of the session that ended.
+ */
+let readWaitingForSession = false;
+
+/**
+ * The folder that was on screen when setApiS3 replaced one provider with
+ * another itself, rather than after the auth context had cleared the store.
+ *
+ * Clearing sets the folder to none, and the page sets it back for the new
+ * session before React draws the cleared state. When it puts back the same
+ * folder, React sees no change, so the page's read never runs again and the
+ * folder would sit on its skeleton for good. setCurrentPrefix makes that read.
+ */
+let shownWhenReplaced: string | null = null;
 
 /**
  * When a folder was last used, for the recent-folders cap.
@@ -331,7 +369,26 @@ export const useDriveStore = create<Store>((set, get) => ({
   rootPrefix: null,
   currentPrefix: null,
 
-  setApiS3: (api) => set({ apiS3: api }),
+  setApiS3: (api) => {
+    const previous = get().apiS3;
+    if (api === previous) return;
+
+    // Whatever was read with the previous provider came from its session. The
+    // auth context clears the store itself before a new session starts; this
+    // keeps the store right on a path that does not.
+    if (previous !== null) {
+      const shown = currentKey(get());
+      get().clearAllData();
+      if (api !== null) shownWhenReplaced = shown;
+    }
+
+    set({ apiS3: api });
+
+    if (api !== null && readWaitingForSession) {
+      readWaitingForSession = false;
+      void get().fetchData();
+    }
+  },
 
   setRootPrefix: (prefix) => set({ rootPrefix: prefix }),
 
@@ -356,12 +413,20 @@ export const useDriveStore = create<Store>((set, get) => ({
 
       return { currentPrefix: prefix, listings };
     });
+
+    if (shownWhenReplaced !== null) {
+      const sameFolder = shownWhenReplaced === next;
+      shownWhenReplaced = null;
+      if (sameFolder) void get().fetchData();
+    }
   },
 
   clearAllData: () => {
     // Stop every read with the data it would have written. A response from the
     // previous session must never land in the next one.
     for (const key of [...openRequests.keys()]) abortOpen(key);
+    readWaitingForSession = false;
+    shownWhenReplaced = null;
 
     set({ apiS3: null, listings: {}, currentPrefix: null, rootPrefix: null });
   },
@@ -555,7 +620,13 @@ export const useDriveStore = create<Store>((set, get) => ({
     const { apiS3 } = state;
     const key = currentKey(state);
 
-    if (!apiS3 || key === null) return;
+    if (key === null) return;
+
+    // Not yet: setApiS3 makes this read when the session arrives.
+    if (!apiS3) {
+      readWaitingForSession = true;
+      return;
+    }
 
     const force = opts.sync === true || opts.silent === true;
     const open = openRequests.get(key);
@@ -722,9 +793,10 @@ export function useCurrentListing(): FolderListing | undefined {
  */
 export function useDirectoryState(): AsyncState<FolderListing> {
   const listing = useCurrentListing();
+  const hasSession = useHasSession();
   const fetchData = useDriveStore((state) => state.fetchData);
 
-  return toAsyncState(listing, listing, () => void fetchData({ sync: true }));
+  return toAsyncState(hasSession, listing, listing, () => void fetchData({ sync: true }));
 }
 
 /** What the home page shows: built from the folder's own listing, not a copy of it. */
@@ -746,6 +818,7 @@ export type RecentItems = {
  */
 export function useRecentState(fileLimit = 10, folderLimit = 10): AsyncState<RecentItems> {
   const listing = useCurrentListing();
+  const hasSession = useHasSession();
   const fetchData = useDriveStore((state) => state.fetchData);
   const files = listing?.files;
   const sorted = useMemo(() => (files ? newestFirst(files) : []), [files]);
@@ -761,14 +834,24 @@ export function useRecentState(fileLimit = 10, folderLimit = 10): AsyncState<Rec
       }
     : undefined;
 
-  return toAsyncState(listing, data, () => void fetchData({ sync: true }));
+  return toAsyncState(hasSession, listing, data, () => void fetchData({ sync: true }));
+}
+
+/** Whether the store has a session to read with. A boolean, so it re-renders only on a change. */
+function useHasSession(): boolean {
+  return useDriveStore((state) => state.apiS3 !== null);
 }
 
 function toAsyncState<T>(
+  hasSession: boolean,
   listing: FolderListing | undefined,
   data: T | undefined,
   retry: () => void
 ): AsyncState<T> {
+  // Before a session nothing has been read and nothing can be: ending one
+  // clears every listing, so there are no rows left to show either.
+  if (!hasSession) return { state: 'uninitialized' };
+
   if (listing?.status === 'error') {
     return {
       state: 'error',

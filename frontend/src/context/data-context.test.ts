@@ -10,7 +10,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { PAGE_SIZE, useDriveStore, useRecentState } from './data-context';
+import { PAGE_SIZE, useDirectoryState, useDriveStore, useRecentState } from './data-context';
 import { MAX_LISTINGS, listingOf } from './folder-listing';
 
 vi.mock('@opndrive/s3-api', () => ({
@@ -449,6 +449,131 @@ describe('ending the session', () => {
 
     store().clearAllData();
 
+    expect(store().listings).toEqual({});
+  });
+});
+
+describe('before the session arrives', () => {
+  /** The folder on screen is chosen, but no provider has been handed over yet. */
+  function showRootWithoutSession() {
+    store().clearAllData();
+    store().setRootPrefix('/');
+    store().setCurrentPrefix('/');
+  }
+
+  it('says it is waiting for the session, not that the folder is unread', () => {
+    showRootWithoutSession();
+    const { result } = renderHook(() => useDirectoryState());
+
+    expect(result.current.state).toBe('uninitialized');
+
+    act(() => {
+      store().setApiS3({ fetchDirectoryStructure } as never);
+    });
+
+    expect(result.current.state).not.toBe('uninitialized');
+  });
+
+  // The race the pages had: the read was asked for before the provider was
+  // injected, came back with nothing, and was never asked for again.
+  it('makes a read asked for too early once the session arrives', async () => {
+    showRootWithoutSession();
+
+    await store().fetchData();
+    expect(fetchDirectoryStructure).not.toHaveBeenCalled();
+
+    answer(page(['a.txt']));
+    store().setApiS3({ fetchDirectoryStructure } as never);
+    await vi.waitFor(() => expect(keysAt()).toEqual(['a.txt']));
+
+    expect(fetchDirectoryStructure).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes no read when the session arrives and nothing asked for one', () => {
+    showRootWithoutSession();
+
+    store().setApiS3({ fetchDirectoryStructure } as never);
+
+    expect(fetchDirectoryStructure).not.toHaveBeenCalled();
+  });
+
+  it('does not make, in a new session, a read the ended one was waiting for', () => {
+    showRootWithoutSession();
+    void store().fetchData();
+
+    store().clearAllData();
+    store().setApiS3({ fetchDirectoryStructure } as never);
+
+    expect(fetchDirectoryStructure).not.toHaveBeenCalled();
+  });
+});
+
+describe('handing the store a session', () => {
+  it('changes nothing when it is the provider it already has', async () => {
+    answer(page(['a.txt']));
+    await store().fetchData();
+    const provider = store().apiS3;
+
+    store().setApiS3(provider);
+
+    expect(keysAt()).toEqual(['a.txt']);
+    expect(store().currentPrefix).toBe('/');
+  });
+
+  it('forgets the previous session when it is a different provider', async () => {
+    answer(page(['old-bucket.txt']));
+    await store().fetchData();
+    const pending = deferred();
+    answer(pending.promise);
+    const reading = store().fetchData({ sync: true });
+
+    store().setApiS3({ fetchDirectoryStructure } as never);
+
+    expect(signals[1]?.aborted).toBe(true);
+    expect(store().listings).toEqual({});
+    expect(store().currentPrefix).toBeNull();
+
+    pending.resolve(page(['late.txt']));
+    await reading;
+    expect(store().listings).toEqual({});
+  });
+
+  it('reads the folder again when the page puts the same one back for the new provider', async () => {
+    // React sees no change in the folder, so the page's own read never runs.
+    answer(page(['old-bucket.txt']));
+    await store().fetchData();
+    const replacement = vi.fn().mockResolvedValue(page(['new-bucket.txt']));
+
+    store().setApiS3({ fetchDirectoryStructure: replacement } as never);
+    store().setRootPrefix('/');
+    store().setCurrentPrefix('/');
+
+    await vi.waitFor(() => expect(keysAt()).toEqual(['new-bucket.txt']));
+    expect(replacement).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the read to the page when the new provider shows another folder', async () => {
+    // A different folder is a change React sees: the page reads it itself.
+    answer(page(['old-bucket.txt']));
+    await store().fetchData();
+    const replacement = vi.fn();
+
+    store().setApiS3({ fetchDirectoryStructure: replacement } as never);
+    store().setRootPrefix('/');
+    store().setCurrentPrefix('/docs/');
+    // Back to the first folder later is ordinary navigation, not the switch.
+    store().setCurrentPrefix('/');
+
+    expect(replacement).not.toHaveBeenCalled();
+  });
+
+  it('forgets everything when the session ends', async () => {
+    answer(page(['a.txt']));
+    await store().fetchData();
+
+    store().setApiS3(null);
+
+    expect(store().apiS3).toBeNull();
     expect(store().listings).toEqual({});
   });
 });

@@ -43,7 +43,6 @@ function BrowsePageContent() {
   const loadMoreData = useDriveStore((state) => state.loadMoreData);
   const setCurrentPrefix = useDriveStore((state) => state.setCurrentPrefix);
   const setRootPrefix = useDriveStore((state) => state.setRootPrefix);
-  const setApiS3 = useDriveStore((state) => state.setApiS3);
 
   const { apiS3, isLoading, isAuthenticated } = useAuthGuard();
 
@@ -100,13 +99,6 @@ function BrowsePageContent() {
   useEffect(() => {
     setSearchHidden(true); // true means navbar search is visible, home search is hidden
   }, [setSearchHidden]);
-
-  // Set apiS3 in data store when it becomes available
-  useEffect(() => {
-    if (apiS3) {
-      setApiS3(apiS3);
-    }
-  }, [apiS3, setApiS3]);
 
   useEffect(() => {
     // Guarded here now that the auth early return no longer stands between

@@ -21,8 +21,13 @@ import type { ConnectionFailure } from '@/lib/s3/connection-failure';
  * visible. With the data reachable only after narrowing, a view cannot render
  * rows without having said what a failure looks like. The compiler asks the
  * question that code review kept missing.
+ *
+ * `uninitialized` is apart from `idle` for the same reason: there is no
+ * session yet, so nothing can be asked for. A view that waits on it is
+ * waiting for the session, not for the folder, and can tell the two apart.
  */
 export type AsyncState<T> =
+  | { state: 'uninitialized' }
   | { state: 'idle' }
   | { state: 'loading' }
   | { state: 'error'; failure: ConnectionFailure; retry?: () => void }
@@ -30,7 +35,7 @@ export type AsyncState<T> =
 
 interface AsyncBoundaryProps<T> {
   state: AsyncState<T>;
-  /** Shown while loading, and before anything has been asked for. */
+  /** Shown while loading, before anything has been asked for, and before a session. */
   pending: React.ReactNode;
   children: (data: T) => React.ReactNode;
 }
