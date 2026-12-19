@@ -46,6 +46,12 @@ describe('what each state puts on screen', () => {
     expect(screen.getByTestId('skeleton')).toBeDefined();
   });
 
+  it('shows the skeleton while waiting for a session', () => {
+    mount({ state: 'uninitialized' });
+
+    expect(screen.getByTestId('skeleton')).toBeDefined();
+  });
+
   it('shows the data once it is ready', () => {
     mount({ state: 'ready', data: rows });
 

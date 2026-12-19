@@ -37,7 +37,6 @@ export default function HomePage() {
   const fetchData = useDriveStore((state) => state.fetchData);
   const setCurrentPrefix = useDriveStore((state) => state.setCurrentPrefix);
   const setRootPrefix = useDriveStore((state) => state.setRootPrefix);
-  const setApiS3 = useDriveStore((state) => state.setApiS3);
 
   const dispatchDrop = useUploadDispatch();
   // How many suggestions to show. "View more" raises these; the suggestions
@@ -66,12 +65,6 @@ export default function HomePage() {
       clearSelection();
     }
   }, [isOpen, clearSelection]);
-
-  useEffect(() => {
-    if (apiS3) {
-      setApiS3(apiS3);
-    }
-  }, [apiS3, setApiS3]);
 
   useEffect(() => {
     // Keyed on apiS3 rather than running once on mount: the early return used
