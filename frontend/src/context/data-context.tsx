@@ -160,6 +160,17 @@ let requestCounter = 0;
 let readWaitingForSession = false;
 
 /**
+ * The folder that was on screen when setApiS3 replaced one provider with
+ * another itself, rather than after the auth context had cleared the store.
+ *
+ * Clearing sets the folder to none, and the page sets it back for the new
+ * session before React draws the cleared state. When it puts back the same
+ * folder, React sees no change, so the page's read never runs again and the
+ * folder would sit on its skeleton for good. setCurrentPrefix makes that read.
+ */
+let shownWhenReplaced: string | null = null;
+
+/**
  * When a folder was last used, for the recent-folders cap.
  *
  * A clock that never repeats rather than `Date.now()` alone. Two folders used
@@ -365,7 +376,11 @@ export const useDriveStore = create<Store>((set, get) => ({
     // Whatever was read with the previous provider came from its session. The
     // auth context clears the store itself before a new session starts; this
     // keeps the store right on a path that does not.
-    if (previous !== null) get().clearAllData();
+    if (previous !== null) {
+      const shown = currentKey(get());
+      get().clearAllData();
+      if (api !== null) shownWhenReplaced = shown;
+    }
 
     set({ apiS3: api });
 
@@ -398,6 +413,12 @@ export const useDriveStore = create<Store>((set, get) => ({
 
       return { currentPrefix: prefix, listings };
     });
+
+    if (shownWhenReplaced !== null) {
+      const sameFolder = shownWhenReplaced === next;
+      shownWhenReplaced = null;
+      if (sameFolder) void get().fetchData();
+    }
   },
 
   clearAllData: () => {
@@ -405,6 +426,7 @@ export const useDriveStore = create<Store>((set, get) => ({
     // previous session must never land in the next one.
     for (const key of [...openRequests.keys()]) abortOpen(key);
     readWaitingForSession = false;
+    shownWhenReplaced = null;
 
     set({ apiS3: null, listings: {}, currentPrefix: null, rootPrefix: null });
   },

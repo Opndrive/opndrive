@@ -6,8 +6,8 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { createContext, useEffect, type ReactNode } from 'react';
-import { render } from '@testing-library/react';
+import { createContext, useContext, useEffect, type ReactNode } from 'react';
+import { act, render } from '@testing-library/react';
 
 type TestAuth = { apiS3: unknown; userCreds: unknown; isLoading: boolean };
 
@@ -143,5 +143,80 @@ describe('a page reading its folder in its first effect', () => {
     );
 
     await vi.waitFor(() => expect(fetchDirectoryStructure).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('a page showing a folder when the provider is replaced', () => {
+  // Shaped like the dashboard pages: the folder is set from the session, and
+  // read when the folder changes.
+  function RoutedPage() {
+    const Context = TestAuthContext.current as ReturnType<typeof createContext<TestAuth | null>>;
+    const auth = useContext(Context);
+    // What useAuthGuard gives the pages.
+    const apiS3 = auth && !auth.isLoading && auth.userCreds ? auth.apiS3 : null;
+    const currentPrefix = useDriveStore((state) => state.currentPrefix);
+    const fetchData = useDriveStore((state) => state.fetchData);
+
+    useEffect(() => {
+      if (!apiS3) return;
+      store().setRootPrefix('/');
+      store().setCurrentPrefix('docs/');
+    }, [apiS3]);
+
+    useEffect(() => {
+      if (currentPrefix) void fetchData();
+    }, [currentPrefix, fetchData]);
+
+    return null;
+  }
+
+  const page = (auth: TestAuth) =>
+    withAuth(
+      auth,
+      <>
+        <ZustandBridge />
+        <RoutedPage />
+      </>
+    );
+
+  it('reads the folder again with the new one', async () => {
+    // Replaced without the store being cleared first, which the bridge then
+    // does itself. The page puts the same folder back before React draws the
+    // cleared state, so its own read never runs again.
+    const view = render(page(signedIn));
+    await vi.waitFor(() => expect(store().listings['docs/']?.loaded).toBe(true));
+
+    const replacement = {
+      fetchDirectoryStructure: vi.fn().mockResolvedValue({
+        files: [{ Key: 'docs/new.txt', Size: 1 }],
+        folders: [],
+        isTruncated: false,
+      }),
+    };
+    await act(async () => {
+      view.rerender(page({ ...signedIn, apiS3: replacement }));
+    });
+
+    await vi.waitFor(() => expect(replacement.fetchDirectoryStructure).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(store().listings['docs/']?.loaded).toBe(true));
+    expect(store().apiS3).toBe(replacement);
+  });
+
+  it('does not read twice when the new session shows another folder', async () => {
+    const view = render(page(signedIn));
+    await vi.waitFor(() => expect(store().listings['docs/']?.loaded).toBe(true));
+    fetchDirectoryStructure.mockClear();
+
+    // Signed out and in again: the auth context clears the store first, so
+    // the page's own read sees the folder change and makes the read.
+    await act(async () => {
+      view.rerender(page({ ...signedIn, userCreds: null }));
+    });
+    await act(async () => {
+      view.rerender(page(signedIn));
+    });
+
+    await vi.waitFor(() => expect(store().listings['docs/']?.loaded).toBe(true));
+    expect(fetchDirectoryStructure).toHaveBeenCalledTimes(1);
   });
 });

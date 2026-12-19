@@ -538,6 +538,35 @@ describe('handing the store a session', () => {
     expect(store().listings).toEqual({});
   });
 
+  it('reads the folder again when the page puts the same one back for the new provider', async () => {
+    // React sees no change in the folder, so the page's own read never runs.
+    answer(page(['old-bucket.txt']));
+    await store().fetchData();
+    const replacement = vi.fn().mockResolvedValue(page(['new-bucket.txt']));
+
+    store().setApiS3({ fetchDirectoryStructure: replacement } as never);
+    store().setRootPrefix('/');
+    store().setCurrentPrefix('/');
+
+    await vi.waitFor(() => expect(keysAt()).toEqual(['new-bucket.txt']));
+    expect(replacement).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the read to the page when the new provider shows another folder', async () => {
+    // A different folder is a change React sees: the page reads it itself.
+    answer(page(['old-bucket.txt']));
+    await store().fetchData();
+    const replacement = vi.fn();
+
+    store().setApiS3({ fetchDirectoryStructure: replacement } as never);
+    store().setRootPrefix('/');
+    store().setCurrentPrefix('/docs/');
+    // Back to the first folder later is ordinary navigation, not the switch.
+    store().setCurrentPrefix('/');
+
+    expect(replacement).not.toHaveBeenCalled();
+  });
+
   it('forgets everything when the session ends', async () => {
     answer(page(['a.txt']));
     await store().fetchData();

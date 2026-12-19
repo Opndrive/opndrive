@@ -15,4 +15,4 @@ is known, and taken away when it ends. A folder asked for before the session is
 ready is read as soon as it is, instead of being skipped, and the drive can tell
 "waiting for the session" apart from "not read yet". Switching to a different
 connection clears the folders read with the previous one, whichever way the
-switch happened.
+switch happened, and the folder on screen is read again with the new one.
