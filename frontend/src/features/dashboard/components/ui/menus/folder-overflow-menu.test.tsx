@@ -12,10 +12,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { FolderOverflowMenu } from './folder-overflow-menu';
 import type { Folder } from '@/features/dashboard/types/folder';
+import { useDownloadStore } from '@/features/dashboard/stores/use-download-store';
 
-const { push, openRenameDialog } = vi.hoisted(() => ({
+const { push, openRenameDialog, downloadFolder } = vi.hoisted(() => ({
   push: vi.fn(),
   openRenameDialog: vi.fn(),
+  downloadFolder: vi.fn(),
+}));
+
+vi.mock('@/features/dashboard/hooks/use-folder-download', () => ({
+  useFolderDownload: () => ({ downloadFolder }),
 }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
@@ -55,6 +61,7 @@ async function openWithKeyboard(key: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
 });
 
 describe('opening', () => {
@@ -202,5 +209,89 @@ describe('the page underneath', () => {
     // The menu used to set document.body.style.overflow itself just to show a
     // dropdown, which is half of what made #86 possible.
     expect(document.body.style.overflow).toBe('');
+  });
+});
+
+describe('downloading the folder', () => {
+  async function chooseDownload() {
+    fireEvent.pointerDown(trigger(), { button: 0, pointerType: 'mouse' });
+    await openWithKeyboard('ArrowDown');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Download' }));
+  }
+
+  it('comes right after Open', async () => {
+    show();
+
+    await openWithKeyboard('ArrowDown');
+
+    expect(items().map((item) => item.textContent)).toEqual([
+      'Open',
+      'Download',
+      'Rename',
+      'Delete forever',
+    ]);
+  });
+
+  it('explains what to expect first, and downloads from there', async () => {
+    show();
+
+    await chooseDownload();
+    const notice = await screen.findByRole('dialog');
+
+    expect(notice.textContent).toContain('Download “Reports” as a ZIP');
+    expect(notice.textContent).toContain('Keep this tab open');
+    expect(downloadFolder).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+
+    expect(downloadFolder).toHaveBeenCalledWith(folder);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(localStorage.getItem('opndrive-folder-download-notice-dismissed')).toBeNull();
+  });
+
+  it('downloads nothing when the explanation is cancelled', async () => {
+    show();
+
+    await chooseDownload();
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(downloadFolder).not.toHaveBeenCalled();
+  });
+
+  it('skips the explanation once asked not to show it again', async () => {
+    show();
+
+    await chooseDownload();
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Don’t show me this info again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    expect(localStorage.getItem('opndrive-folder-download-notice-dismissed')).toBe('true');
+
+    downloadFolder.mockClear();
+    await chooseDownload();
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(downloadFolder).toHaveBeenCalledWith(folder);
+  });
+
+  it('cannot be started again while the folder is downloading', async () => {
+    useDownloadStore.setState({
+      downloads: new Map([
+        [
+          'zip:Reports/',
+          { fileId: 'zip:Reports/', fileName: 'Reports.zip', progress: 10, status: 'downloading' },
+        ],
+      ]),
+    });
+    show();
+
+    await openWithKeyboard('ArrowDown');
+    const item = screen.getByRole('menuitem', { name: 'Downloading...' });
+
+    expect(item.getAttribute('data-disabled')).not.toBeNull();
   });
 });

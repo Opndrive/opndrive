@@ -160,6 +160,28 @@ describe('getSignedUrl', () => {
     expect(download.searchParams.has('response-cache-control')).toBe(false);
   });
 
+  it('asks for the stored bytes untouched when a download says so', async () => {
+    const url = new URL(
+      await makeApi().getSignedUrl({ ...base, responseContentEncoding: 'identity' })
+    );
+
+    expect(url.searchParams.get('response-content-encoding')).toBe('identity');
+  });
+
+  it('leaves the encoding alone unless asked, and for previews', async () => {
+    const download = new URL(await makeApi().getSignedUrl(base));
+    const preview = new URL(
+      await makeApi().getSignedUrl({
+        ...base,
+        isPreview: true,
+        responseContentEncoding: 'identity',
+      })
+    );
+
+    expect(download.searchParams.has('response-content-encoding')).toBe(false);
+    expect(preview.searchParams.has('response-content-encoding')).toBe(false);
+  });
+
   it('overrides the saved filename for downloads', async () => {
     const url = new URL(
       await makeApi().getSignedUrl({ ...base, downloadFilename: 'Q4 report.pdf' })

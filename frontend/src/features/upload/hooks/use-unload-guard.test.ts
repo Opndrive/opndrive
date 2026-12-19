@@ -9,12 +9,15 @@
  * registers but never prevents would still fail.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type { UploadStatus } from '@opndrive/s3-api';
 import { useUnloadGuard } from './use-unload-guard';
 import { useUploadStore } from '../stores/use-upload-store';
 import { useUploadQueueStore } from '../stores/use-upload-queue-store';
+import { useDownloadStore } from '@/features/dashboard/stores/use-download-store';
+import type { DownloadProgress } from '@/features/dashboard/services/download-service';
+import { clickDownloadLink, HAND_OFF_WINDOW_MS } from '@/features/dashboard/services/download-link';
 
 type DeleteStatus = 'queued' | 'deleting' | 'completed' | 'failed' | 'cancelled';
 
@@ -61,9 +64,92 @@ function unloadWasBlocked(): boolean {
   return event.defaultPrevented;
 }
 
+function seedDownload(status: DownloadProgress['status']) {
+  act(() => {
+    useDownloadStore.setState({
+      downloads: new Map([
+        [
+          'zip:photos/',
+          { fileId: 'zip:photos/', fileName: 'photos.zip', progress: 10, status, kind: 'folder' },
+        ],
+      ]),
+    });
+  });
+}
+
 beforeEach(() => {
   useUploadStore.setState({ uploads: {}, deletes: {} });
   useUploadQueueStore.setState({ isPlanning: false, preparingDrops: 0 });
+  useDownloadStore.setState({ downloads: new Map() });
+});
+
+describe('while a download is under way', () => {
+  it.each<DownloadProgress['status']>(['pending', 'downloading', 'queued'])(
+    'blocks the tab from closing for a %s download',
+    (status) => {
+      // A folder's ZIP is made in this tab; closing it would start it over.
+      seedDownload(status);
+      renderHook(() => useUnloadGuard());
+
+      expect(unloadWasBlocked()).toBe(true);
+    }
+  );
+
+  it.each<DownloadProgress['status']>(['completed', 'error', 'cancelled'])(
+    'does not block for a %s download',
+    (status) => {
+      seedDownload(status);
+      renderHook(() => useUnloadGuard());
+
+      expect(unloadWasBlocked()).toBe(false);
+    }
+  );
+});
+
+describe('when a link hands a download to the browser', () => {
+  // The hand-off is remembered by the module, so each test starts on its own
+  // clock, long past the last one's and long before real time.
+  let clock = 0;
+  beforeEach(() => {
+    clock += 100 * HAND_OFF_WINDOW_MS;
+    vi.useFakeTimers({ toFake: ['Date'], now: clock });
+    // The link would navigate, which jsdom does not do.
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('does not ask, since asking would only stop the download', () => {
+    // A file too large to hold is saved by following a presigned link while
+    // its own row, or anything else, is still running.
+    seedDownload('pending');
+    renderHook(() => useUnloadGuard());
+
+    clickDownloadLink('https://bucket.example.com/huge.iso?X-Amz-Signature=abc');
+
+    expect(unloadWasBlocked()).toBe(false);
+  });
+
+  it('asks again once the hand-off is over', () => {
+    seedDownload('downloading');
+    renderHook(() => useUnloadGuard());
+
+    clickDownloadLink('https://bucket.example.com/huge.iso?X-Amz-Signature=abc');
+    vi.advanceTimersByTime(HAND_OFF_WINDOW_MS);
+
+    expect(unloadWasBlocked()).toBe(true);
+  });
+
+  it('still asks after a blob is saved, which does not leave the page', () => {
+    seedDownload('downloading');
+    renderHook(() => useUnloadGuard());
+
+    clickDownloadLink('blob:https://opndrive.app/1234', 'notes.txt');
+
+    expect(unloadWasBlocked()).toBe(true);
+  });
 });
 
 describe('while an upload is unfinished', () => {

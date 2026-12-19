@@ -1,6 +1,15 @@
 import type { FileItem } from '@/features/dashboard/types/file';
 import type { Folder } from '@/features/dashboard/types/folder';
 import { BYOS3ApiProvider } from '@opndrive/s3-api';
+import { clickDownloadLink, saveBlob } from './download-link';
+import {
+  describeFolderJobError,
+  runFolderDownload,
+  type FolderJobProgress,
+} from './folder-download/folder-download-job';
+import type { SaveTarget } from './folder-download/save-targets';
+import { archiveNameFor } from './folder-download/zip-plan';
+import { formatFileSize } from '@/services/file-size-limits';
 
 export interface DownloadProgress {
   fileId: string;
@@ -13,6 +22,84 @@ export interface DownloadProgress {
   loadedBytes?: number;
   /** Total bytes expected, or 0 when the server sends no Content-Length. */
   totalBytes?: number;
+  /** A file, or a folder saved as a ZIP. Absent means a file. */
+  kind?: 'file' | 'folder';
+  /** What a folder download is doing right now, in a few words. */
+  statusNote?: string;
+}
+
+export type FolderDownloadOutcome = 'saved' | 'empty' | 'cancelled' | 'failed' | 'busy';
+
+export interface FolderDownloadOptions {
+  onProgress?: (progress: DownloadProgress) => void;
+  /** Where to save if the chosen target turns out not to work; see FolderJobOptions. */
+  fallbackTarget?: () => SaveTarget;
+}
+
+/** The id a folder's download is tracked under. One download per folder at a time. */
+export function folderDownloadId(folder: Pick<Folder, 'Prefix' | 'id'>): string {
+  return `zip:${folder.Prefix ?? folder.id}`;
+}
+
+/** A folder download's state as a row on the operations card. */
+function folderProgress(progress: FolderJobProgress): Partial<DownloadProgress> {
+  if (progress.phase === 'listing') {
+    return {
+      status: 'pending',
+      progress: 0,
+      statusNote:
+        progress.totalFiles > 0
+          ? `Finding files... ${progress.totalFiles.toLocaleString()} so far`
+          : 'Finding files...',
+    };
+  }
+
+  const { bytesWritten, totalBytes, filesDone, totalFiles } = progress;
+  let statusNote: string;
+  if (progress.retrying) statusNote = 'Connection lost. Trying again...';
+  else if (progress.phase === 'finishing') statusNote = 'Finishing...';
+  else
+    statusNote = `${filesDone.toLocaleString()} of ${totalFiles.toLocaleString()} files, ${formatFileSize(bytesWritten)} of ${formatFileSize(totalBytes)}`;
+
+  return {
+    status: 'downloading',
+    // 100 only once the file is saved, not when its last byte is made.
+    progress:
+      totalBytes > 0 ? Math.min(MAX_STREAMING_PROGRESS, (bytesWritten / totalBytes) * 100) : 0,
+    loadedBytes: bytesWritten,
+    totalBytes,
+    statusNote,
+  };
+}
+
+let lockCount = 0;
+
+/**
+ * Runs `task` holding a Web Lock, which tells Chrome not to freeze the tab
+ * while it is in the background: a frozen tab would stop a folder download
+ * halfway. Without Web Locks, it just runs.
+ *
+ * Locks are shared by every tab of the site, and holding one is all that is
+ * wanted here, not keeping two downloads apart. So the name is this
+ * download's alone, and the task never waits for it: another tab saving the
+ * same folder must not hold this one up.
+ */
+async function holdingWebLock<T>(name: string, task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks?.request) return task();
+
+  const unique = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${++lockCount}`;
+  let started = false;
+  try {
+    return await locks.request(`opndrive-download:${name}:${unique}`, { ifAvailable: true }, () => {
+      started = true;
+      return task();
+    });
+  } catch (error) {
+    // Locks refused (an opaque origin, say): run without one. Never twice.
+    if (started) throw error;
+    return task();
+  }
 }
 
 export interface DownloadOptions {
@@ -37,13 +124,6 @@ const STREAM_MAX_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 const MAX_STREAMING_PROGRESS = 99;
 
 /**
- * Give the browser time to start reading the blob before the URL is revoked.
- * The download begins synchronously on click, so this only needs to outlast
- * that hand-off - holding longer just pins the whole file in memory.
- */
-const OBJECT_URL_REVOKE_DELAY_MS = 10_000;
-
-/**
  * Matches on `name` rather than `instanceof Error`: the DOM spec only promises
  * an object whose `name` is 'AbortError', and DOMException does not extend
  * Error in every runtime. Getting this wrong reports a user's cancel as a
@@ -55,26 +135,6 @@ function isAbortError(error: unknown): boolean {
     error !== null &&
     (error as { name?: string }).name === 'AbortError'
   );
-}
-
-/**
- * Clicks a synthetic anchor. Used both for blob downloads and for the
- * large-file hand-off to the browser's download manager.
- *
- * `download` is only set for blob URLs: they are same-origin, so the attribute
- * is honoured. On a cross-origin presigned URL the attribute is ignored and the
- * filename comes from the `Content-Disposition` header instead.
- */
-function clickDownloadLink(url: string, fileName?: string): void {
-  const link = document.createElement('a');
-  link.href = url;
-  if (fileName) link.download = fileName;
-  // Deliberately no target="_blank" - it suppresses the download attribute.
-  link.rel = 'noopener';
-  link.style.display = 'none';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
 }
 
 class DownloadService {
@@ -154,24 +214,6 @@ class DownloadService {
     return new Blob(chunks as BlobPart[], contentType ? { type: contentType } : undefined);
   }
 
-  /**
-   * A blob: URL belongs to this site's origin, the one that holds the user's
-   * keys. Typed as the file's own type (text/html, image/svg+xml), a blob
-   * opened instead of saved would render here and could run script. The link
-   * only ever saves it, and the neutral type makes sure it could not render
-   * even if it were opened.
-   */
-  private saveBlob(blob: Blob, fileName: string): void {
-    const objectUrl = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
-    try {
-      clickDownloadLink(objectUrl, fileName);
-    } finally {
-      // Revoking synchronously can cancel the download in some browsers before
-      // it has read the blob, so release on a timer instead.
-      setTimeout(() => URL.revokeObjectURL(objectUrl), OBJECT_URL_REVOKE_DELAY_MS);
-    }
-  }
-
   async downloadFile(file: FileItem, options: DownloadOptions = {}): Promise<void> {
     const { onProgress, onComplete, onError } = options;
     const abortController = new AbortController();
@@ -244,7 +286,7 @@ class DownloadService {
         throw new DOMException('Download cancelled', 'AbortError');
       }
 
-      this.saveBlob(blob, file.name);
+      saveBlob(blob, file.name);
 
       onProgress?.({
         fileId: file.id,
@@ -283,30 +325,103 @@ class DownloadService {
     }
   }
 
-  async downloadFolder(folder: Folder, options: DownloadOptions = {}): Promise<void> {
-    const { onProgress, onError } = options;
+  /**
+   * A URL for one object of a folder being saved: its stored bytes exactly,
+   * never unpacked by the browser on the way. See readObject.
+   */
+  private async signForArchive(key: string): Promise<string> {
+    const url = await this.api.getSignedUrl({
+      key,
+      expiryInSeconds: SIGNED_URL_EXPIRY_SECONDS,
+      isPreview: false,
+      responseContentEncoding: 'identity',
+    });
+    if (!url) throw new Error('Failed to get download URL');
+    return url;
+  }
+
+  /**
+   * Saves a folder as a ZIP into `target`, which the caller chose from the
+   * user's click. See folder-download/ for how.
+   *
+   * Reports through `onProgress` and never rejects. 'empty' (no files) and
+   * 'busy' (already downloading) leave no row behind them; the caller says why.
+   */
+  async downloadFolder(
+    folder: Folder,
+    target: SaveTarget,
+    options: FolderDownloadOptions = {}
+  ): Promise<FolderDownloadOutcome> {
+    const { onProgress } = options;
+    const id = folderDownloadId(folder);
+    const prefix = folder.Prefix ?? '';
+    const base = { fileId: id, fileName: archiveNameFor(folder.name), kind: 'folder' as const };
+
+    if (!prefix) {
+      await target.discard();
+      onProgress?.({
+        ...base,
+        status: 'error',
+        progress: 0,
+        error: 'This folder could not be found.',
+      });
+      return 'failed';
+    }
+    if (this.activeDownloads.has(id)) {
+      await target.discard();
+      return 'busy';
+    }
+
+    const controller = new AbortController();
+    this.activeDownloads.set(id, controller);
+    onProgress?.({ ...base, status: 'pending', progress: 0, statusNote: 'Finding files...' });
 
     try {
-      onProgress?.({
-        fileId: folder.id,
-        fileName: folder.name,
-        progress: 0,
-        status: 'pending',
-      });
+      const result = await holdingWebLock(id, () =>
+        runFolderDownload({
+          folderName: folder.name,
+          prefix,
+          listPages: (signal) => this.api.listObjectPagesFromPrefix(prefix, { signal }),
+          sign: (key) => this.signForArchive(key),
+          target,
+          fallbackTarget: options.fallbackTarget,
+          signal: controller.signal,
+          onProgress: (progress) =>
+            onProgress?.({ ...base, progress: 0, status: 'pending', ...folderProgress(progress) }),
+        })
+      );
 
-      throw new Error('Folder download not yet implemented');
+      if (result.outcome === 'empty') return 'empty';
+
+      onProgress?.({
+        ...base,
+        status: 'completed',
+        progress: 100,
+        loadedBytes: result.bytes,
+        totalBytes: result.bytes,
+        statusNote: `${result.fileCount.toLocaleString()} ${result.fileCount === 1 ? 'file' : 'files'}, ${formatFileSize(result.bytes)}`,
+      });
+      return 'saved';
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Folder download failed';
+      // Whatever of the job is still going is for an archive that is over:
+      // files fetched ahead, a read waiting to retry. The browser may have
+      // ended it, or a file, without this signal knowing.
+      controller.abort();
+
+      if (isAbortError(error)) {
+        onProgress?.({ ...base, status: 'cancelled', progress: 0 });
+        return 'cancelled';
+      }
 
       onProgress?.({
-        fileId: folder.id,
-        fileName: folder.name,
-        progress: 0,
+        ...base,
         status: 'error',
-        error: errorMessage,
+        progress: 0,
+        error: describeFolderJobError(error, prefix),
       });
-
-      onError?.(folder.id, errorMessage);
+      return 'failed';
+    } finally {
+      this.activeDownloads.delete(id);
     }
   }
 

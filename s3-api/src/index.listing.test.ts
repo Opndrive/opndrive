@@ -327,6 +327,104 @@ describe('listPagesFromPrefix', () => {
   });
 });
 
+describe('listObjectPagesFromPrefix', () => {
+  const modified = new Date('2026-01-02T03:04:05Z');
+
+  it('reports each object with its size, ETag and modification time', async () => {
+    s3Mock.on(ListObjectsV2Command).resolves({
+      Contents: [
+        { Key: 'docs/a.txt', Size: 12, ETag: '"abc"', LastModified: modified },
+        { Key: 'docs/empty/', Size: 0 },
+      ],
+    });
+
+    const pages = [];
+    for await (const page of makeApi().listObjectPagesFromPrefix('docs/')) pages.push(page);
+
+    expect(pages).toEqual([
+      [
+        { key: 'docs/a.txt', size: 12, etag: '"abc"', lastModified: modified },
+        { key: 'docs/empty/', size: 0, etag: undefined, lastModified: undefined },
+      ],
+    ]);
+  });
+
+  it('lists the whole prefix, without a delimiter, page after page', async () => {
+    s3Mock
+      .on(ListObjectsV2Command)
+      .resolvesOnce({ Contents: [{ Key: 'docs/a.txt', Size: 1 }], NextContinuationToken: 'p2' })
+      .resolvesOnce({ Contents: [{ Key: 'docs/sub/b.txt', Size: 2 }] });
+
+    const keys: string[] = [];
+    for await (const page of makeApi().listObjectPagesFromPrefix('docs/')) {
+      keys.push(...page.map((object) => object.key));
+    }
+
+    expect(keys).toEqual(['docs/a.txt', 'docs/sub/b.txt']);
+    expect(inputOfCall(0)).toEqual({ Bucket: 'test-bucket', Prefix: 'docs/' });
+    expect(inputOfCall(1)).toEqual({
+      Bucket: 'test-bucket',
+      Prefix: 'docs/',
+      ContinuationToken: 'p2',
+    });
+  });
+
+  it('counts a size S3 left out as zero and skips an entry without a key', async () => {
+    s3Mock.on(ListObjectsV2Command).resolves({ Contents: [{ Key: 'docs/a.txt' }, { Size: 4 }] });
+
+    const pages = makeApi().listObjectPagesFromPrefix('docs/');
+
+    expect((await pages.next()).value).toEqual([
+      { key: 'docs/a.txt', size: 0, etag: undefined, lastModified: undefined },
+    ]);
+  });
+
+  it('yields an empty page for an empty prefix', async () => {
+    s3Mock.on(ListObjectsV2Command).resolves({});
+
+    const pages = makeApi().listObjectPagesFromPrefix('nothing/');
+
+    expect((await pages.next()).value).toEqual([]);
+    expect((await pages.next()).done).toBe(true);
+  });
+
+  it('hands the signal to the request', async () => {
+    s3Mock.on(ListObjectsV2Command).resolves({ Contents: [] });
+    const controller = new AbortController();
+
+    await makeApi().listObjectPagesFromPrefix('docs/', { signal: controller.signal }).next();
+
+    // The mock types `send` with the command alone; the options ride second.
+    const args = s3Mock.commandCalls(ListObjectsV2Command)[0]!.args as unknown[];
+    expect(args[1]).toEqual({ abortSignal: controller.signal });
+  });
+
+  it('stops listing when the caller stops reading', async () => {
+    s3Mock
+      .on(ListObjectsV2Command)
+      .resolves({ Contents: [{ Key: 'docs/a.txt', Size: 1 }], NextContinuationToken: 'more' });
+
+    for await (const page of makeApi().listObjectPagesFromPrefix('docs/')) {
+      expect(page).toHaveLength(1);
+      break;
+    }
+
+    expect(s3Mock).toHaveReceivedCommandTimes(ListObjectsV2Command, 1);
+  });
+
+  it('throws at the page that failed, after handing over the pages before it', async () => {
+    s3Mock
+      .on(ListObjectsV2Command)
+      .resolvesOnce({ Contents: [{ Key: 'docs/a.txt', Size: 1 }], NextContinuationToken: 'p2' })
+      .rejectsOnce(new Error('SlowDown'));
+
+    const pages = makeApi().listObjectPagesFromPrefix('docs/');
+
+    expect((await pages.next()).value).toHaveLength(1);
+    await expect(pages.next()).rejects.toThrow('SlowDown');
+  });
+});
+
 describe('listFromPrefix', () => {
   it('follows continuation tokens until the listing is exhausted', async () => {
     s3Mock

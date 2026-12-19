@@ -14,10 +14,14 @@ import { create } from 'zustand';
 import { BYOS3ApiProvider } from '@opndrive/s3-api';
 import {
   createDownloadService,
+  folderDownloadId,
   type DownloadProgress,
   type DownloadService,
+  type FolderDownloadOutcome,
 } from '../services/download-service';
+import type { SaveTarget } from '../services/folder-download/save-targets';
 import type { FileItem } from '../types/file';
+import type { Folder } from '../types/folder';
 
 interface DownloadState {
   downloads: Map<string, DownloadProgress>;
@@ -28,6 +32,12 @@ interface DownloadState {
    */
   service: DownloadService | null;
   serviceApi: BYOS3ApiProvider | null;
+  /**
+   * Services replaced by a newer one while downloads they started were still
+   * running. Those downloads carry on with the keys they started with, and a
+   * folder's can run for hours, so cancelling has to reach them here too.
+   */
+  retiredServices: DownloadService[];
 
   getService: (api: BYOS3ApiProvider) => DownloadService;
   setProgress: (progress: DownloadProgress) => void;
@@ -37,6 +47,16 @@ interface DownloadState {
     file: FileItem,
     handlers?: { onError?: (fileId: string, error: string) => void }
   ) => Promise<void>;
+  /**
+   * Saves a folder as a ZIP into `target`. 'empty' and 'busy' leave no row:
+   * the caller tells the user why nothing happened.
+   */
+  startFolderDownload: (
+    api: BYOS3ApiProvider,
+    folder: Folder,
+    target: SaveTarget,
+    fallbackTarget?: () => SaveTarget
+  ) => Promise<FolderDownloadOutcome>;
   cancelDownload: (fileId: string) => void;
   getAllDownloads: () => DownloadProgress[];
   isDownloading: (fileId: string) => boolean;
@@ -46,15 +66,19 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   downloads: new Map(),
   service: null,
   serviceApi: null,
+  retiredServices: [],
 
   getService: (api) => {
-    const { service, serviceApi } = get();
+    const { service, serviceApi, retiredServices } = get();
     // Rebuild only when the credentials behind the provider actually change
     // (login/logout), otherwise reuse so in-flight controllers stay reachable.
     if (service && serviceApi === api) return service;
 
     const next = createDownloadService(api);
-    set({ service: next, serviceApi: api });
+    const stillRunning = [...retiredServices, ...(service ? [service] : [])].filter(
+      (old) => old.getActiveDownloads().length > 0
+    );
+    set({ service: next, serviceApi: api, retiredServices: stillRunning });
     return next;
   },
 
@@ -92,10 +116,24 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     });
   },
 
+  startFolderDownload: async (api, folder, target, fallbackTarget) => {
+    const { getService, setProgress, removeDownload } = get();
+
+    const outcome = await getService(api).downloadFolder(folder, target, {
+      onProgress: setProgress,
+      fallbackTarget,
+    });
+    // Its 'Finding files...' row stood for a download that is not happening.
+    if (outcome === 'empty') removeDownload(folderDownloadId(folder));
+    return outcome;
+  },
+
   cancelDownload: (fileId) => {
     // The service emits the 'cancelled' progress update itself when the abort
     // unwinds, which is also what schedules the row's removal.
-    get().service?.cancelDownload(fileId);
+    const { service, retiredServices } = get();
+    service?.cancelDownload(fileId);
+    for (const old of retiredServices) old.cancelDownload(fileId);
   },
 
   getAllDownloads: () => Array.from(get().downloads.values()),

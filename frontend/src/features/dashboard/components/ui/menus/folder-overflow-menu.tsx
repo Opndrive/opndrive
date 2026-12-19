@@ -2,8 +2,16 @@
 
 import React, { useMemo, useState } from 'react';
 import type { Folder, FolderMenuAction } from '@/features/dashboard/types/folder';
-import { Edit3, Trash2 } from 'lucide-react';
+import { Download, Edit3, Trash2 } from 'lucide-react';
 import { useDeleteWithProgress } from '@/features/dashboard/hooks/use-delete-with-progress';
+import { useIsFileDownloading } from '@/features/dashboard/hooks/use-download';
+import { useFolderDownload } from '@/features/dashboard/hooks/use-folder-download';
+import { folderDownloadId } from '@/features/dashboard/services/download-service';
+import {
+  setFolderDownloadNoticeShown,
+  shouldShowFolderDownloadNotice,
+} from '@/features/dashboard/services/folder-download/notice-preference';
+import { FolderDownloadNotice } from '@/features/dashboard/components/dialogs/folder-download-notice';
 import { useRename } from '@/context/rename-context';
 import { useDriveStore } from '@/context/data-context';
 import { useRouter } from 'next/navigation';
@@ -50,6 +58,12 @@ export const FolderOverflowMenu: React.FC<OverflowMenuProps> = ({
   onOpenChange,
 }) => {
   const [pendingAction, setPendingAction] = useState<'rename' | 'delete' | null>(null);
+  const [showDownloadNotice, setShowDownloadNotice] = useState(false);
+
+  const { downloadFolder } = useFolderDownload();
+  // A boolean, so this row re-renders when its own download starts or stops,
+  // not on every progress update.
+  const isDownloading = useIsFileDownloading(folderDownloadId(folder));
 
   const { deleteFolder, isDeleting } = useDeleteWithProgress();
   const { isRenaming, showRenameDialog: openRenameDialog } = useRename();
@@ -95,6 +109,21 @@ export const FolderOverflowMenu: React.FC<OverflowMenuProps> = ({
     }
   };
 
+  // Straight from the click either way: see useFolderDownload.
+  const handleDownload = () => {
+    if (shouldShowFolderDownloadNotice()) {
+      setShowDownloadNotice(true);
+    } else {
+      downloadFolder(folder);
+    }
+  };
+
+  const handleDownloadNoticeConfirm = (dontShowAgain: boolean) => {
+    if (dontShowAgain) setFolderDownloadNoticeShown(false);
+    setShowDownloadNotice(false);
+    downloadFolder(folder);
+  };
+
   const handleCreditWarningConfirm = () => {
     if (pendingAction === 'rename') {
       executeRename();
@@ -113,6 +142,13 @@ export const FolderOverflowMenu: React.FC<OverflowMenuProps> = ({
         onClick: () => {
           router.push(generateFolderUrl({ prefix: folder.Prefix }));
         },
+      },
+      {
+        id: 'download',
+        label: isDownloading ? 'Downloading...' : 'Download',
+        icon: <Download className="h-4 w-4 shrink-0" />,
+        disabled: isDownloading,
+        onClick: handleDownload,
       },
       {
         id: 'rename',
@@ -151,11 +187,22 @@ export const FolderOverflowMenu: React.FC<OverflowMenuProps> = ({
       ...additionalActions,
       ...defaultActions.slice(insertIndex + 1),
     ];
-    // handleRename/handleDelete are redefined every render and only read state
+    // handleRename/handleDelete/handleDownload are redefined every render and only read state
     // through the hooks above, so listing them would rebuild this every time
     // without changing what it produces.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folder, additionalActions, insertAdditionalActionsAfter, isRenaming, isDeleting, router]);
+  }, [
+    folder,
+    additionalActions,
+    insertAdditionalActionsAfter,
+    isRenaming,
+    isDeleting,
+    isDownloading,
+    // The download reads the session through this; an old one would start
+    // it with the keys of a bucket no longer open.
+    downloadFolder,
+    router,
+  ]);
 
   const triggerNode = <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>;
 
@@ -206,6 +253,15 @@ export const FolderOverflowMenu: React.FC<OverflowMenuProps> = ({
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {showDownloadNotice && (
+        <FolderDownloadNotice
+          isOpen
+          folderName={folder.name}
+          onClose={() => setShowDownloadNotice(false)}
+          onConfirm={handleDownloadNoticeConfirm}
+        />
+      )}
 
       {pendingAction && (
         <CreditWarningDialog

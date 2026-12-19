@@ -397,7 +397,9 @@ export const OperationsModal: React.FC = () => {
         progress: download.progress,
         error: download.error,
         queuePosition: download.queuePosition,
+        // A folder download is named for its ZIP, so it shows as one.
         extension: getFileExtension(download.fileName),
+        statusNote: download.statusNote,
       })),
     ];
 
@@ -736,6 +738,8 @@ export const OperationsModal: React.FC = () => {
                   queuePosition={operation.queuePosition}
                   totalFiles={operation.totalFiles}
                   completedFiles={operation.completedFiles}
+                  // Downloads only; uploads and deletes have their own lines.
+                  statusNote={(operation as { statusNote?: string }).statusNote}
                   isHovered={hoveredItem === operation.id}
                   // Per upload: under Auto only the files sent multipart pause.
                   supportsPauseResume={
