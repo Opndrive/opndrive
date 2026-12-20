@@ -9,6 +9,7 @@ import { DragDropTarget } from '@/features/upload/types/drag-drop-types';
 import { AriaLabel } from '@/shared/components/custom-aria-label';
 import { ProcessedDragData } from '@/features/upload/types/folder-upload-types';
 import { useMultiSelectStore } from '../../../stores/use-multi-select-store';
+import { keyBelongsToPopup } from '@/shared/components/ui/popup-layer';
 
 interface SuggestedFoldersProps {
   folders: Folder[];
@@ -64,10 +65,11 @@ export const SuggestedFolders: React.FC<SuggestedFoldersProps> = ({
   const [isExpanded, setIsExpanded] = useState(true);
   const { clearSelection } = useMultiSelectStore();
 
-  // Handle ESC key to clear selection
+  // Escape clears the selection, unless it was for a popup: closing a dialog
+  // must not also drop the selection the dialog was about.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !keyBelongsToPopup(e)) {
         clearSelection();
       }
     };

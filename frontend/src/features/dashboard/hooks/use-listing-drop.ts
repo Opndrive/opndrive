@@ -5,6 +5,7 @@ import { useEnhancedDragDrop } from '@/features/upload/providers/enhanced-drag-d
 import { isExternalFileDrag } from '@/features/upload/utils/drag-events';
 import { readDroppedItems } from '@/features/upload/utils/drop-preparation';
 import type { ProcessedDragData } from '@/features/upload/types/folder-upload-types';
+import { ignoringPortals } from '@/shared/components/ui/popup-layer';
 
 /**
  * Lets a listing take files dropped onto it, into the prefix it shows.
@@ -48,5 +49,11 @@ export function useListingDrop(onFilesDropped?: (processedData: ProcessedDragDat
     }
   };
 
-  return { isDropTarget, onDragOver, onDrop };
+  // Not for drags over a dialog or a menu that one of the rows renders, which
+  // React bubbles up to here as well: they were never over the listing.
+  return {
+    isDropTarget,
+    onDragOver: ignoringPortals(onDragOver),
+    onDrop: ignoringPortals(onDrop),
+  };
 }

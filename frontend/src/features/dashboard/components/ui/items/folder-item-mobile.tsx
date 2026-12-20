@@ -8,6 +8,7 @@ import type { FileItem } from '@/features/dashboard/types/file';
 import { formatTimeWithTooltip } from '@/shared/utils/time-utils';
 import { useMultiSelectStore } from '../../../stores/use-multi-select-store';
 import { getItemKeyIntent, opensMenuOnKey } from './item-keyboard';
+import { ignoringPortals } from '@/shared/components/ui/popup-layer';
 
 interface FolderItemMobileProps {
   folder: Folder;
@@ -177,9 +178,11 @@ export function FolderItemMobile({
         WebkitUserSelect: 'none',
         userSelect: 'none',
       }}
-      onClick={handleItemClick}
+      // The row renders its own menu and the dialogs that open from it, so
+      // React bubbles their events here. Only the row's own count.
+      onClick={ignoringPortals(handleItemClick)}
       onKeyDown={handleKeyDown}
-      onTouchStart={handleTouchStart}
+      onTouchStart={ignoringPortals(handleTouchStart)}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}

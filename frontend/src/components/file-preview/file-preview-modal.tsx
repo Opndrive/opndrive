@@ -102,6 +102,9 @@ export function FilePreviewModal() {
 
   return (
     <div
+      // A popup as far as the page is concerned (see popup-layer.ts): pressing
+      // in it, backdrop included, must not deselect what is behind it.
+      data-popup-layer=""
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ backgroundColor: 'rgba(0, 0, 0, 0.8)' }}
     >

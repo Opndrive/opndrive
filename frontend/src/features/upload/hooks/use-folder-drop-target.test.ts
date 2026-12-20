@@ -76,6 +76,50 @@ describe('marking the row', () => {
   });
 });
 
+/**
+ * The row inside the drop target renders its menu and the dialogs that open
+ * from it, through portals, and React bubbles their drags up to here. A file
+ * dropped on the download notice was uploaded into the folder behind it.
+ */
+describe('a drag that came out of a popup the row renders', () => {
+  function fromPopup(types: string[] = ['Files']) {
+    const row = document.createElement('div');
+    const popup = document.createElement('div');
+    return Object.assign(dragEvent(types), { currentTarget: row, target: popup });
+  }
+
+  it('is not claimed', () => {
+    const { result } = mount();
+    const event = fromPopup();
+
+    result.current.dragHandlers.onDragOver(event);
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('uploads nothing when dropped', async () => {
+    const { result, onFilesDropped } = mount();
+
+    await act(async () => {
+      await result.current.dragHandlers.onDrop(fromPopup());
+    });
+
+    expect(onFilesDropped).not.toHaveBeenCalled();
+    expect(processItems).not.toHaveBeenCalled();
+  });
+
+  it('is still claimed when it is over the row itself', () => {
+    const { result } = mount();
+    const row = document.createElement('div');
+    const label = row.appendChild(document.createElement('span'));
+    const event = Object.assign(dragEvent(), { currentTarget: row, target: label });
+
+    result.current.dragHandlers.onDragOver(event);
+
+    expect(event.preventDefault).toHaveBeenCalled();
+  });
+});
+
 describe('dragOver', () => {
   it('claims the drop and asks for a copy cursor during a file drag', () => {
     const { result } = mount();

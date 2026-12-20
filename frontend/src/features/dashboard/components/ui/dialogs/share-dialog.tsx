@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Share, Copy, Clock, Link as LinkIcon, Check, ChevronDown } from 'lucide-react';
 import { useShare } from '@/context/share-context';
+import { popupLayer } from '@/shared/components/ui/popup-layer';
 
 interface ShareDialogProps {
   isOpen: boolean;
@@ -245,7 +246,9 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({ isOpen, onClose }) => 
   };
 
   const dialogContent = (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center">
+    // Marks the whole thing, backdrop included, as a popup, so a press in it
+    // does not count as a click on the page behind. See popup-layer.ts.
+    <div {...popupLayer} className="fixed inset-0 z-[60] flex items-center justify-center">
       <div
         className="absolute inset-0 backdrop-blur-sm"
         style={{ backgroundColor: 'rgba(0, 0, 0, 0.3)' }}

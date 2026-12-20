@@ -39,6 +39,11 @@ function Probe() {
       >
         <span data-testid="gap">between the rows</span>
       </div>
+
+      {/* A dialog open over all of it */}
+      <div role="dialog">
+        <span data-testid="in-dialog">Download as a ZIP</span>
+      </div>
     </div>
   );
 }
@@ -138,6 +143,44 @@ describe('seeing the drag at all', () => {
     const event = fireDrag('dragover', screen.getByTestId('gap'));
 
     expect((event as DragEvent).dataTransfer?.dropEffect).toBe('copy');
+  });
+});
+
+/**
+ * A popup keeps its drops from whatever rendered it (see popup-layer.ts), so a
+ * file dropped on a dialog lands nowhere. The drag has to say so, rather than
+ * light up the listing behind the dialog as if it would take the files.
+ */
+describe('over a popup', () => {
+  it('refuses the drop, with a cursor that says so', () => {
+    const event = fireDrag('dragover', screen.getByTestId('in-dialog'));
+
+    expect((event as DragEvent).dataTransfer?.dropEffect).toBe('none');
+  });
+
+  it('still cancels the event, so the browser does not open the file instead', () => {
+    const event = fireDrag('dragover', screen.getByTestId('in-dialog'));
+
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('stops showing the listing behind it as a drop target', () => {
+    fireDrag('dragover', screen.getByTestId('gap'));
+    expect(active()).toBe('true');
+
+    fireDrag('dragover', screen.getByTestId('in-dialog'));
+
+    expect(active()).toBe('false');
+    expect(hovered()).toBe('none');
+  });
+
+  it('takes the drag up again once it is back over the page', () => {
+    fireDrag('dragover', screen.getByTestId('in-dialog'));
+
+    fireDrag('dragover', screen.getByTestId('label-a'));
+
+    expect(active()).toBe('true');
+    expect(hovered()).toBe('folder-a');
   });
 });
 

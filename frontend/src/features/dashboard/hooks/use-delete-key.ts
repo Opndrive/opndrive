@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { aPopupIsOpen, isInPopupLayer } from '@/shared/components/ui/popup-layer';
 
 /**
  * Whether this press is somebody typing rather than acting on a selection.
@@ -18,15 +19,15 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Whether a modal is up, in which case the key belongs to it.
+ * Whether a popup is up, in which case the key belongs to it.
  *
- * Both kinds in this app carry `role="dialog"` - Radix's own and the
- * hand-rolled preview modal - and neither is in the document while closed. It
- * matters most for the confirmation this very feature raises: without it, the
- * press that confirmed one delete could start the next.
+ * Any popup, not just a dialog: the delete confirmation this very feature
+ * raises is an alert dialog, and a menu or the share dialog can be open over a
+ * selection too. Without it, the press that confirmed one delete could start
+ * the next.
  */
-function aDialogIsOpen(): boolean {
-  return document.querySelector('[role="dialog"]') !== null;
+function aPopupHasTheKey(target: EventTarget | null): boolean {
+  return aPopupIsOpen() || isInPopupLayer(target);
 }
 
 /**
@@ -58,7 +59,7 @@ export function useDeleteKey(onDelete: () => void, enabled: boolean): void {
       // Modifier combinations belong to the browser or the OS.
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (isTypingTarget(event.target)) return;
-      if (aDialogIsOpen()) return;
+      if (aPopupHasTheKey(event.target)) return;
 
       event.preventDefault();
       latest.current();
