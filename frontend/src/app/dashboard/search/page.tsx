@@ -26,6 +26,8 @@ import { useMultiSelectStore } from '@/features/dashboard/stores/use-multi-selec
 import { PRIVATE_PARAM_QUERY, usePrivateParam } from '@/lib/privacy/private-params';
 import { MultiSelectToolbar } from '@/features/dashboard/components/ui/multi-select-toolbar';
 import { useMultiShareDialog } from '@/features/dashboard/hooks/use-multi-share-dialog';
+import { useDeselectOnOutsidePress } from '@/features/dashboard/hooks/use-deselect-on-outside-press';
+import { keyBelongsToPopup } from '@/shared/components/ui/popup-layer';
 import { MultiShareDialog } from '@/features/dashboard/components/dialogs/multi-share-dialog';
 import { AriaLabel } from '@/shared/components/custom-aria-label';
 import { ClickTooltip } from '@/shared/components/click-tooltip';
@@ -77,7 +79,7 @@ export default function SearchPage() {
     isReady,
   } = useSearch();
 
-  const { clearSelection, getSelectionCount } = useMultiSelectStore();
+  const { clearSelection } = useMultiSelectStore();
   const { isOpen, currentFiles, openMultiShareDialog, closeMultiShareDialog, generateShareLinks } =
     useMultiShareDialog();
 
@@ -156,30 +158,13 @@ export default function SearchPage() {
     }
   }, [isOpen, clearSelection]);
 
-  // Clear selection when clicking outside - only for single item selection
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
+  useDeselectOnOutsidePress();
 
-      // Only clear if exactly one item is selected
-      if (
-        getSelectionCount() === 1 &&
-        !target.closest('[data-file-item]') &&
-        !target.closest('[data-folder-item]') &&
-        !target.closest('[data-multi-select-toolbar]')
-      ) {
-        clearSelection();
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [clearSelection, getSelectionCount]);
-
-  // Handle ESC key to clear selection
+  // Escape clears the selection, unless it was for a popup: closing a dialog
+  // must not also drop the selection the dialog was about.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !keyBelongsToPopup(e)) {
         clearSelection();
       }
     };

@@ -5,6 +5,7 @@ import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { CheckIcon, ChevronRightIcon, CircleIcon } from 'lucide-react';
 
 import { cn } from '@/shared/utils/utils';
+import { popupLayer } from './popup-layer';
 
 function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
   return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
@@ -36,6 +37,9 @@ function DropdownMenuContent({
           'bg-popover text-popover-foreground menu-unfold z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border p-1 shadow-md',
           className
         )}
+        // So the press that closes this menu by clicking away from it is not
+        // also taken for a click on the page. See popup-layer.ts.
+        {...popupLayer}
         {...props}
       />
     </DropdownMenuPrimitive.Portal>

@@ -10,6 +10,7 @@ import { ProcessedDragData } from '@/features/upload/types/folder-upload-types';
 import { AriaLabel } from '@/shared/components/custom-aria-label';
 import { useMultiSelectStore } from '../../../stores/use-multi-select-store';
 import { useListingDrop } from '@/features/dashboard/hooks/use-listing-drop';
+import { keyBelongsToPopup } from '@/shared/components/ui/popup-layer';
 
 interface SuggestedFilesProps {
   files: FileItem[];
@@ -69,10 +70,11 @@ export function SuggestedFiles({
     onDrop: handleDrop,
   } = useListingDrop(onFilesDropped);
 
-  // Handle ESC key to clear selection
+  // Escape clears the selection, unless it was for a popup: closing a dialog
+  // must not also drop the selection the dialog was about.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !keyBelongsToPopup(e)) {
         clearSelection();
       }
     };

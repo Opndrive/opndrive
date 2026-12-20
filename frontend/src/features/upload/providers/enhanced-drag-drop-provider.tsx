@@ -15,6 +15,7 @@
 
 import React, { createContext, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
 import { dropTargetIdAt, isExternalFileDrag } from '../utils/drag-events';
+import { isInPopupLayer } from '@/shared/components/ui/popup-layer';
 
 interface EnhancedDragDropContextType {
   /** Are files from outside the browser being dragged over the app right now? */
@@ -72,6 +73,16 @@ export function EnhancedDragDropProvider({ children }: { children: ReactNode }) 
       // An uncancelled dragover means the browser keeps the drop for itself and
       // navigates away from the app to display the file.
       e.preventDefault();
+
+      // A popup keeps its drops from the page behind it (see popup-layer.ts),
+      // so a drop on a dialog lands nowhere. Say so with the cursor, and do not
+      // light up the listing behind it as if it would take the files.
+      if (isInPopupLayer(e.target)) {
+        e.dataTransfer.dropEffect = 'none';
+        end();
+        return;
+      }
+
       e.dataTransfer.dropEffect = 'copy';
 
       setIsFileDragActive(true);

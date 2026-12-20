@@ -18,6 +18,7 @@ import {
 import type { FileExtension } from '@/features/dashboard/types/file';
 import type { _Object } from '@aws-sdk/client-s3';
 import { AriaLabel } from '@/shared/components/custom-aria-label';
+import { popupLayer } from '@/shared/components/ui/popup-layer';
 
 interface SearchSuggestion {
   id: string;
@@ -580,6 +581,7 @@ export function SearchBar({
         dropdownPosition &&
         createPortal(
           <div
+            {...popupLayer}
             className="fixed transition-all duration-200 ease-out"
             style={{
               left: dropdownPosition.left,

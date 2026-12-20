@@ -337,6 +337,68 @@ describe('selecting', () => {
     expect(useMultiSelectStore.getState().selectedItems).toHaveLength(0);
     input.remove();
   });
+
+  it('leaves Ctrl+A alone inside a confirmation', () => {
+    show(<VirtualDriveGrid folders={[]} files={files(10)} complete nextPage={IDLE} />);
+    const confirmation = document.createElement('div');
+    confirmation.setAttribute('role', 'alertdialog');
+    const button = document.createElement('button');
+    confirmation.appendChild(button);
+    document.body.appendChild(confirmation);
+
+    fireEvent.keyDown(button, { key: 'a', ctrlKey: true });
+
+    expect(useMultiSelectStore.getState().selectedItems).toHaveLength(0);
+    confirmation.remove();
+  });
+});
+
+/**
+ * Escape clears the selection, except the Escape that closes a popup. Closing
+ * the rename dialog or a row's menu used to drop the selection under it too.
+ */
+describe('Escape', () => {
+  function selectOne() {
+    fireEvent.click(card(name(0)));
+    expect(useMultiSelectStore.getState().selectedItems).toHaveLength(1);
+  }
+
+  it('clears the selection', () => {
+    show(<VirtualDriveGrid folders={[]} files={files(3)} complete nextPage={IDLE} />);
+    selectOne();
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    expect(useMultiSelectStore.getState().selectedItems).toHaveLength(0);
+  });
+
+  // Radix closes the dialog or menu on top from a capture listener, and calls
+  // preventDefault on the Escape it used.
+  it('leaves it alone when a popup has already closed on it', () => {
+    show(<VirtualDriveGrid folders={[]} files={files(3)} complete nextPage={IDLE} />);
+    selectOne();
+    const popupCloses = (event: Event) => event.preventDefault();
+    document.addEventListener('keydown', popupCloses, { capture: true, once: true });
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    expect(useMultiSelectStore.getState().selectedItems).toHaveLength(1);
+  });
+
+  it('leaves it alone when pressed inside a dialog', () => {
+    show(<VirtualDriveGrid folders={[]} files={files(3)} complete nextPage={IDLE} />);
+    selectOne();
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    const field = document.createElement('input');
+    dialog.appendChild(field);
+    document.body.appendChild(dialog);
+
+    fireEvent.keyDown(field, { key: 'Escape' });
+
+    expect(useMultiSelectStore.getState().selectedItems).toHaveLength(1);
+    dialog.remove();
+  });
 });
 
 describe('folding a section', () => {

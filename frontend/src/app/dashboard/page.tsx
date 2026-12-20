@@ -21,6 +21,7 @@ import { EmptyStateDropzone } from '@/features/dashboard/components/views/home/e
 import { useMultiSelectStore } from '@/features/dashboard/stores/use-multi-select-store';
 import { MultiSelectToolbar } from '@/features/dashboard/components/ui/multi-select-toolbar';
 import { useMultiShareDialog } from '@/features/dashboard/hooks/use-multi-share-dialog';
+import { useDeselectOnOutsidePress } from '@/features/dashboard/hooks/use-deselect-on-outside-press';
 import { MultiShareDialog } from '@/features/dashboard/components/dialogs/multi-share-dialog';
 
 /** Suggestions shown at first, and added by each "View more". */
@@ -48,7 +49,7 @@ export default function HomePage() {
 
   const { isOpen, currentFiles, openMultiShareDialog, closeMultiShareDialog, generateShareLinks } =
     useMultiShareDialog();
-  const { clearSelection, getSelectionCount } = useMultiSelectStore();
+  const { clearSelection } = useMultiSelectStore();
 
   // Was the same collapsed flag the browse page had, written out a second
   // time, with the same consequence: a failed fetch drew the skeleton.
@@ -90,25 +91,7 @@ export default function HomePage() {
     clearSelection();
   }, [clearSelection]); // clearSelection is a stable store action, so this still runs once
 
-  // Clear selection when clicking outside - only for single item selection
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-
-      // Only clear if exactly one item is selected
-      if (
-        getSelectionCount() === 1 &&
-        !target.closest('[data-file-item]') &&
-        !target.closest('[data-folder-item]') &&
-        !target.closest('[data-multi-select-toolbar]')
-      ) {
-        clearSelection();
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [clearSelection, getSelectionCount]);
+  useDeselectOnOutsidePress();
 
   const handleFilesDroppedToDirectoryWrapper = useCallback(
     async (processedData: ProcessedDragData) => {

@@ -11,6 +11,7 @@ import type { FileItem } from '@/features/dashboard/types/file';
 import { formatTimeWithTooltip } from '@/shared/utils/time-utils';
 import { useMultiSelectStore } from '../../../stores/use-multi-select-store';
 import { getItemKeyIntent, opensMenuOnKey } from './item-keyboard';
+import { ignoringPortals } from '@/shared/components/ui/popup-layer';
 
 interface FolderItemProps {
   folder: Folder;
@@ -189,10 +190,12 @@ export const FolderItem: React.FC<FolderItemProps> = ({
           outline: selected ? '2px solid var(--primary)' : 'none',
           background: selected ? 'var(--accent)' : undefined,
         }}
-        onClick={handleClick}
-        onDoubleClick={handleDoubleClick}
+        // The row renders its own menu and the dialogs that open from it, so
+        // React bubbles their events here. Only the row's own count.
+        onClick={ignoringPortals(handleClick)}
+        onDoubleClick={ignoringPortals(handleDoubleClick)}
         onKeyDown={handleKeyDown}
-        onTouchStart={handleTouchStart}
+        onTouchStart={ignoringPortals(handleTouchStart)}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchEnd}
       >

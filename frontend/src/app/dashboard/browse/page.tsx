@@ -25,6 +25,7 @@ import { AriaLabel } from '@/shared/components/custom-aria-label';
 import { MultiSelectToolbar } from '@/features/dashboard/components/ui/multi-select-toolbar';
 import { useMultiSelectStore } from '@/features/dashboard/stores/use-multi-select-store';
 import { useMultiShareDialog } from '@/features/dashboard/hooks/use-multi-share-dialog';
+import { useDeselectOnOutsidePress } from '@/features/dashboard/hooks/use-deselect-on-outside-press';
 import { MultiShareDialog } from '@/features/dashboard/components/dialogs/multi-share-dialog';
 
 function BrowsePageContent() {
@@ -51,8 +52,7 @@ function BrowsePageContent() {
   const { isOpen, currentFiles, openMultiShareDialog, closeMultiShareDialog, generateShareLinks } =
     useMultiShareDialog();
 
-  // Clear selection when clicking outside - only for single item selection
-  const { clearSelection, getSelectionCount, selectAll } = useMultiSelectStore();
+  const { clearSelection, selectAll } = useMultiSelectStore();
 
   // Clear selection when multi-share dialog closes
   useEffect(() => {
@@ -61,24 +61,7 @@ function BrowsePageContent() {
     }
   }, [isOpen, clearSelection]);
 
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-
-      // Only clear if exactly one item is selected
-      if (
-        getSelectionCount() === 1 &&
-        !target.closest('[data-file-item]') &&
-        !target.closest('[data-folder-item]') &&
-        !target.closest('[data-multi-select-toolbar]')
-      ) {
-        clearSelection();
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [clearSelection, getSelectionCount]);
+  useDeselectOnOutsidePress();
 
   // The auth guards used to sit here, above roughly a dozen hooks, so React saw
   // a different hook count before and after the session resolved. They now run

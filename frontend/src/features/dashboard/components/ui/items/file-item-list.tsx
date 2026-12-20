@@ -12,6 +12,7 @@ import { getEffectiveExtension } from '@/config/file-extensions';
 import { useMultiSelectStore } from '../../../stores/use-multi-select-store';
 import { getItemKeyIntent, opensMenuOnKey } from './item-keyboard';
 import { isFile } from '@/shared/utils/drive-item';
+import { ignoringPortals } from '@/shared/components/ui/popup-layer';
 
 interface FileItemListProps {
   file: FileItem;
@@ -198,10 +199,12 @@ export function FileItemList({
         style={{
           borderLeft: selected ? '3px solid var(--primary)' : '3px solid transparent',
         }}
-        onClick={handleFileClick}
-        onDoubleClick={handleDoubleClick}
+        // The row renders its own menu and the dialogs that open from it, so
+        // React bubbles their events here. Only the row's own count.
+        onClick={ignoringPortals(handleFileClick)}
+        onDoubleClick={ignoringPortals(handleDoubleClick)}
         onKeyDown={handleKeyDown}
-        onTouchStart={handleTouchStart}
+        onTouchStart={ignoringPortals(handleTouchStart)}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchEnd}
       >

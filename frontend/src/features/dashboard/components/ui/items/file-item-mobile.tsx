@@ -11,6 +11,7 @@ import { useMultiSelectStore } from '../../../stores/use-multi-select-store';
 import { useFilePreview } from '@/context/file-preview-context';
 import { getItemKeyIntent, opensMenuOnKey } from './item-keyboard';
 import { isFile } from '@/shared/utils/drive-item';
+import { ignoringPortals } from '@/shared/components/ui/popup-layer';
 
 interface FileItemMobileProps {
   file: FileItem;
@@ -216,9 +217,11 @@ export function FileItemMobile({
         WebkitUserSelect: 'none',
         userSelect: 'none',
       }}
-      onClick={handleItemClick}
+      // The row renders its own menu and the dialogs that open from it, so
+      // React bubbles their events here. Only the row's own count.
+      onClick={ignoringPortals(handleItemClick)}
       onKeyDown={handleKeyDown}
-      onTouchStart={handleTouchStart}
+      onTouchStart={ignoringPortals(handleTouchStart)}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}

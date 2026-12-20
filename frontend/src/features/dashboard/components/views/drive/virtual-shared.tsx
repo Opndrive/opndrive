@@ -7,6 +7,7 @@ import type { Folder } from '@/features/dashboard/types/folder';
 import type { PageState } from '@/context/folder-listing';
 import { useDriveStore } from '@/context/data-context';
 import { useMultiSelectStore } from '../../../stores/use-multi-select-store';
+import { isInPopupLayer, keyBelongsToPopup } from '@/shared/components/ui/popup-layer';
 
 /**
  * What the virtualized list and grid have in common: one folder drawn a screen
@@ -175,8 +176,9 @@ const isEditable = (target: EventTarget | null) =>
 /**
  * Escape clears the selection; Ctrl/Cmd+A selects everything loaded.
  *
- * Neither while typing, and Ctrl+A not from inside a dialog or a menu, where
- * the browser's own meaning of the keys belongs to whatever is open.
+ * Not the Escape that closes a dialog or a menu: it is spent on closing it, and
+ * the selection the popup was about stays. Ctrl+A neither while typing nor from
+ * inside a popup, where the key means whatever it means there.
  */
 export function useSelectionKeys(allItems: (Folder | FileItem)[]) {
   const clearSelection = useMultiSelectStore((state) => state.clearSelection);
@@ -187,14 +189,13 @@ export function useSelectionKeys(allItems: (Folder | FileItem)[]) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        clearSelection();
+        if (!keyBelongsToPopup(e)) clearSelection();
         return;
       }
       if (e.key.toLowerCase() !== 'a' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) {
         return;
       }
-      if (isEditable(e.target)) return;
-      if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="menu"]')) return;
+      if (isEditable(e.target) || isInPopupLayer(e.target)) return;
 
       e.preventDefault();
       selectAll(items.current);

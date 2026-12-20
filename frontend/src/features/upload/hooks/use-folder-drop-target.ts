@@ -18,6 +18,7 @@
 'use client';
 
 import { useCallback } from 'react';
+import { ignoringPortals } from '@/shared/components/ui/popup-layer';
 import { useEnhancedDragDrop } from '../providers/enhanced-drag-drop-provider';
 import { DragDropTarget } from '../types/drag-drop-types';
 import { readDroppedItems } from '../utils/drop-preparation';
@@ -96,8 +97,11 @@ export function useFolderDropTarget({ folder, onFilesDropped }: UseFolderDropTar
       // Unmarked when there is nowhere to put a drop, so the provider's
       // hit-test walks past this row to the listing behind it.
       [DROP_TARGET_ATTRIBUTE]: acceptsDrops ? targetId : undefined,
-      onDragOver: handleDragOver,
-      onDrop: handleDrop,
+      // The row inside renders its menu and the dialogs that open from it, so
+      // React bubbles their drags here too. A file dropped on the download
+      // notice is not a file dropped on this folder.
+      onDragOver: ignoringPortals(handleDragOver),
+      onDrop: ignoringPortals(handleDrop),
     },
     /** Is the pointer over this folder, with files in hand? */
     isDropTarget: acceptsDrops && hoveredTargetId === targetId,

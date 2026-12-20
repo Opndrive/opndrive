@@ -120,6 +120,36 @@ describe('useDeleteKey', () => {
     expect(onDelete).not.toHaveBeenCalled();
   });
 
+  // The confirmation the delete raises is an alert dialog, not a dialog, and
+  // the share dialog and the overflow menus are popups with no dialog role.
+  it.each([
+    ['an alert dialog', 'role', 'alertdialog'],
+    ['a marked popup', 'data-popup-layer', ''],
+  ])('ignores a press while %s is open', (_name, attribute, value) => {
+    const popup = document.createElement('div');
+    popup.setAttribute(attribute, value);
+    document.body.appendChild(popup);
+    renderHook(() => useDeleteKey(onDelete, true));
+
+    press('Delete');
+
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it('ignores a press inside a menu', () => {
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    const item = document.createElement('div');
+    item.setAttribute('role', 'menuitem');
+    menu.appendChild(item);
+    document.body.appendChild(menu);
+    renderHook(() => useDeleteKey(onDelete, true));
+
+    press('Delete', {}, item);
+
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
   it('acts again once the dialog is gone', () => {
     const dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');

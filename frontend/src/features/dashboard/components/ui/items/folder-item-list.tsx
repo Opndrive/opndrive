@@ -12,6 +12,7 @@ import { formatTimeWithTooltip } from '@/shared/utils/time-utils';
 import { NotApplicable, BECAUSE } from '@/shared/components/ui/not-applicable';
 import { useMultiSelectStore } from '../../../stores/use-multi-select-store';
 import { getItemKeyIntent, opensMenuOnKey } from './item-keyboard';
+import { ignoringPortals } from '@/shared/components/ui/popup-layer';
 
 /**
  * A folder as a row in the drive table.
@@ -169,10 +170,12 @@ export const FolderItemList: React.FC<FolderItemListProps> = ({
           borderLeft: selected ? '3px solid var(--primary)' : '3px solid transparent',
           background: selected ? 'var(--accent)' : undefined,
         }}
-        onClick={handleClick}
-        onDoubleClick={handleDoubleClick}
+        // The row renders its own menu and the dialogs that open from it, so
+        // React bubbles their events here. Only the row's own count.
+        onClick={ignoringPortals(handleClick)}
+        onDoubleClick={ignoringPortals(handleDoubleClick)}
         onKeyDown={handleKeyDown}
-        onTouchStart={handleTouchStart}
+        onTouchStart={ignoringPortals(handleTouchStart)}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchEnd}
       >
