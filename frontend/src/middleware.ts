@@ -36,8 +36,9 @@ function blogImageOrigins(): string[] {
  * the alternative is `'unsafe-inline'`, and this app keeps an AWS secret key in
  * localStorage where any injected script could read it.
  *
- * The nonce travels to the app on a request header, which is how the root
- * layout stamps it onto the one inline script we ship.
+ * The nonce travels to the app on request headers: inside the policy itself,
+ * which is where Next.js looks for it, and on its own for the inline scripts
+ * the app writes.
  */
 export function middleware(request: NextRequest) {
   const nonce = crypto.randomUUID().replace(/-/g, '');
@@ -63,6 +64,16 @@ export function middleware(request: NextRequest) {
   });
 
   const requestHeaders = new Headers(request.headers);
+  // The policy goes on the request as well as the response, because the
+  // request copy is where Next.js reads the nonce from when it stamps its own
+  // scripts: the page data and every chunk it loads. Without it they go out
+  // with no nonce, and 'strict-dynamic' blocks all of them, so the page never
+  // starts. `next start` hid this by copying the middleware's response headers
+  // onto the request. Vercel runs middleware apart from the page and forwards
+  // only the headers set here, and there every page shipped without its
+  // JavaScript.
+  requestHeaders.set(cspHeaderName(reportOnly), policy);
+  // For the app's own inline scripts, which the layout and the home page stamp.
   requestHeaders.set('x-nonce', nonce);
   // The root layout records this in the page, so an app page reached without
   // a new document can tell it is running under a public page's policy.
